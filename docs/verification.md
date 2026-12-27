@@ -4,6 +4,8 @@
 
 Ejecuta `swift test` y `./scripts/build-app.sh` desde la raíz. Las pruebas generan coordenadas y un patrón de color para Vision. La salida de eventos se intercepta antes de enviarla al sistema. La compilación revisa la firma local del paquete. GitHub Actions ejecuta ambos pasos para cada pull request y cada cambio en main.
 
+Si GitHub indica que no pudo asignar un equipo y la lista de pasos está vacía, las pruebas siguen pendientes. Comparte el enlace de la ejecución y los resultados locales en el pull request. Quien mantenga el repositorio puede reintentar el mismo commit. Si se ejecutó algún paso, revisa el primero que falló y elimina datos personales antes de compartir el registro.
+
 Estas pruebas comprueban orientación, transiciones, temporización, permisos simulados, límites de pantalla y cancelación. La tasa de reconocimiento de una mano real y la respuesta de cada aplicación requieren una prueba física.
 
 Una secuencia sintética de 30 fotogramas por segundo recorre el mismo planificador que la cámara. Comprueba que cada perfil conserva el clic, el arrastre y el zoom en ambos sentidos con la ventana visible, oculta y bajo presión térmica. En las pruebas de ventana oculta se comprueba también que el visor no conserve imágenes.

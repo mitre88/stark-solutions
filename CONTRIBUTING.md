@@ -18,6 +18,8 @@ open 'dist/Stark Solutions.app'
 
 The tests should run without a camera or Accessibility permission. For a manual check, use a MacBook with its built-in camera. Review any unfamiliar code before running it or granting permissions.
 
+If GitHub reports that a hosted runner never acquired the job and the step list is empty, the tests have yet to run. Share the run link and your local results in the pull request. A maintainer can rerun the same commit. If a step did start, include the first failing step and a short excerpt with private details removed.
+
 For changes to the practice board, also run `./scripts/test-practice.sh` from a logged-in macOS desktop. It briefly opens an isolated window and sends local AppKit events to its real SwiftUI controls. It checks all six exercises, a missed drop and retry, and the camera-off state. The test double rejects permission requests, global shortcuts and system input. This check is separate from the headless unit tests.
 
 ## Reproduce a gesture safely
