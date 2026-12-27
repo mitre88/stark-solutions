@@ -89,3 +89,44 @@ final class MacEventDriverTests: XCTestCase {
         }
     }
 }
+
+extension MacEventDriverTests {
+    @MainActor
+    func testSystemActionsAreBalancedAndBlockedWithoutPermission() async throws {
+        var allowed = false
+        var events = [CGEvent]()
+        let driver = MacEventDriver(authorized: { allowed }, post: { events.append($0) })
+        for action in SystemAction.allCases {
+            XCTAssertFalse(driver.send(.system(action)))
+        }
+        XCTAssertTrue(events.isEmpty)
+        allowed = true
+        let auxiliary: [SystemAction: Int] = [
+            .volumeUp: 0, .volumeDown: 1, .brightnessUp: 2, .brightnessDown: 3,
+            .mute: 7, .playPause: 16, .nextTrack: 17, .previousTrack: 18
+        ]
+        for action in SystemAction.allCases {
+            events.removeAll()
+            XCTAssertTrue(driver.send(.system(action)), action.rawValue)
+            XCTAssertEqual(events.count, 2, action.rawValue)
+            if let code = auxiliary[action] {
+                let down = try XCTUnwrap(events.first.flatMap { NSEvent(cgEvent: $0) })
+                let up = try XCTUnwrap(events.last.flatMap { NSEvent(cgEvent: $0) })
+                XCTAssertEqual(down.type, .systemDefined)
+                XCTAssertEqual(up.type, .systemDefined)
+                XCTAssertEqual(down.subtype.rawValue, 8)
+                XCTAssertEqual(down.data1, (code << 16) | 0xA00)
+                XCTAssertEqual(up.data1, (code << 16) | 0xB00)
+            } else {
+                XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
+                let down = try XCTUnwrap(events.first)
+                let up = try XCTUnwrap(events.last)
+                XCTAssertEqual(down.flags, up.flags)
+                XCTAssertEqual(down.getIntegerValueField(.keyboardEventKeycode),
+                               up.getIntegerValueField(.keyboardEventKeycode))
+                if action == .missionControl { XCTAssertTrue(down.flags.contains(.maskControl)) }
+                if action == .previousApp { XCTAssertTrue(down.flags.contains([.maskCommand, .maskShift])) }
+            }
+        }
+    }
+}

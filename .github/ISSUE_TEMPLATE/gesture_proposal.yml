@@ -18,14 +18,14 @@ body:
     id: motion
     attributes:
       label: Starting pose, movement and release
-      description: Explain how to start, repeat, finish and cancel the gesture with one hand.
+      description: Explain how to start, repeat, finish and cancel the gesture. Specify one hand or two and describe any one-hand alternative.
     validations:
       required: true
   - type: textarea
     id: boundaries
     attributes:
       label: How could we tell it apart from other movements?
-      description: Suggest a similar pose that must do nothing and what should happen if tracking is lost.
+      description: Suggest a similar pose that must do nothing, what happens on tracking loss and a way to test the gesture in the lab without system input.
     validations:
       required: true
   - type: textarea

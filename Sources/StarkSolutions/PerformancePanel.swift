@@ -51,6 +51,9 @@ struct PerformancePanel: View {
                 metric("CPU de la app", metrics?.cpuPercent, "%",
                        "100 % equivale a un núcleo. No incluye el trabajo de la GPU.")
                 split
+                metric("Potencia", metrics?.powerMW, "mW",
+                       "Potencia media del proceso según macOS. La raya indica que el contador aún no está disponible.")
+                split
                 metric("Pico de RAM", metrics?.peakMiB, "MiB",
                        "Máximo de memoria residente de la app desde el inicio del proceso.")
             }
@@ -117,7 +120,7 @@ struct PerformancePanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 10)
         .accessibilityElement(children: .combine)
         .accessibilityHint(description)
         .help(description)
@@ -141,7 +144,7 @@ struct PerformancePanel: View {
             }
             .padding(13)
             .foregroundStyle(chosen ? Color.strongBlue : .ink)
-            .background(chosen ? Color.powder : .white, in: RoundedRectangle(cornerRadius: 12))
+            .background(chosen ? Color.powder : .surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(chosen ? Color.accentBlue : .dividerLine, lineWidth: chosen ? 1.5 : 1)

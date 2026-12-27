@@ -1,6 +1,6 @@
 import Foundation
 
-/// Camera preferences are the only session data stored between launches.
+/// Timing budgets never persist camera contents or runtime counters.
 enum PerformanceProfile: String, CaseIterable, Sendable {
     case saver, balanced, responsive
 
@@ -157,14 +157,31 @@ struct ProcessSample {
     let time: TimeInterval
     let cpuSeconds: Double
     let peakMiB: Int
+    var energyNJ: UInt64? = nil
 
     static func read(at time: TimeInterval) -> Self? {
         var usage = rusage()
         guard getrusage(RUSAGE_SELF, &usage) == 0 else { return nil }
         let seconds = Double(usage.ru_utime.tv_sec) + Double(usage.ru_stime.tv_sec)
         let micros = Double(usage.ru_utime.tv_usec) + Double(usage.ru_stime.tv_usec)
+        var info = rusage_info_v6()
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V6, $0)
+            }
+        }
+        let energy = status == 0 && info.ri_energy_nj > 0 ? info.ri_energy_nj : nil
         return Self(time: time, cpuSeconds: seconds + micros * 1e-6,
-                    peakMiB: Int(usage.ru_maxrss) / 1_048_576)
+                    peakMiB: Int(usage.ru_maxrss) / 1_048_576, energyNJ: energy)
+    }
+
+    /// Average power attributed to this process by the kernel. A missing or
+    /// unsupported counter is unknown. It is not a zero-power observation.
+    func milliwatts(since previous: Self) -> Int? {
+        let elapsed = time - previous.time
+        guard elapsed.isFinite, elapsed >= 0.20, let energyNJ, let old = previous.energyNJ,
+              energyNJ >= old else { return nil }
+        return Int((Double(energyNJ - old) / elapsed / 1_000_000).rounded())
     }
 
     /// 100% is one core. A multithreaded process can exceed that value.
@@ -180,4 +197,5 @@ struct RuntimeMetrics: Equatable {
     let frames: FrameMetrics
     let cpuPercent: Int?
     let peakMiB: Int?
+    var powerMW: Int? = nil
 }

@@ -23,6 +23,8 @@ struct WindowMonitor: NSViewRepresentable {
             let center = NotificationCenter.default
             center.removeObserver(self)
             guard let window else { return }
+            appeared = false
+            session?.readVisibility = { [weak self] in self?.visibility(duringStartup: false) }
             for name in [NSWindow.didChangeOcclusionStateNotification,
                          NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
                 center.addObserver(self, selector: #selector(refresh), name: name, object: window)
@@ -37,13 +39,20 @@ struct WindowMonitor: NSViewRepresentable {
         }
 
         @objc private func refresh() {
-            guard let window else { return }
-            let hidden = NSApp.isHidden || window.isMiniaturized
-            let occluded = !window.occlusionState.contains(.visible)
-            // A newly attached view can briefly report zero visible pixels.
-            if !appeared && occluded && !hidden { return }
+            if let current = visibility(duringStartup: !appeared) { session?.setVisibility(current) }
+        }
+
+        private func visibility(duringStartup: Bool) -> WindowVisibility? {
+            guard let window else { return nil }
+            if NSApp.isHidden || window.isMiniaturized { return .hidden }
+            // Early notifications may predate the first display. The existing
+            // camera watchdog also samples the window after startup, including
+            // when ordering out an already occluded window emits no notice.
+            guard window.isVisible, window.occlusionState.contains(.visible) else {
+                return duringStartup ? nil : .hidden
+            }
             appeared = true
-            session?.setVisibility(hidden || occluded ? .hidden : (NSApp.isActive ? .front : .behind))
+            return NSApp.isActive ? .front : .behind
         }
 
         @objc private func closeSession() {

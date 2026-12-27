@@ -47,7 +47,8 @@ struct CameraCheck {
         )
         let current = ProcessSample.read(at: now)
         let cpu = initialUsage.flatMap { current?.utilization(since: $0) }
-        let metrics = RuntimeMetrics(frames: frames, cpuPercent: cpu, peakMiB: current?.peakMiB)
+        let power = initialUsage.flatMap { current?.milliwatts(since: $0) }
+        let metrics = RuntimeMetrics(frames: frames, cpuPercent: cpu, peakMiB: current?.peakMiB, powerMW: power)
         return Report(frameCount: sorted.count, trackedCount: hands, gestureCount: gestures, metrics: metrics)
     }
 }

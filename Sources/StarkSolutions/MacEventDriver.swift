@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
+import IOKit.hidsystem
 import StarkCore
 
 /// The only boundary that posts input. Tests replace the sink and system queries.
@@ -10,6 +12,7 @@ final class MacEventDriver {
     private let pointer: () -> CGPoint?
     private let post: (CGEvent) -> Void
     private var pendingRelease: CGEvent?
+    var selectedDisplay: CGDirectDisplayID?
 
     init(
         authorized: @escaping () -> Bool = { AXIsProcessTrusted() && CGPreflightPostEventAccess() },
@@ -80,6 +83,7 @@ final class MacEventDriver {
         case .zoomOut: return shortcut("-")
         case .back: return shortcut("[")
         case .forward: return shortcut("]")
+        case .system(let action): return sendSystem(action)
         }
         return true
     }
@@ -93,7 +97,11 @@ final class MacEventDriver {
     }
 
     private func screenPosition(_ point: CGPoint) -> CGPoint? {
-        let bounds = display()
+        let bounds: CGRect
+        if let id = selectedDisplay {
+            guard CGDisplayIsOnline(id) != 0 else { return nil }
+            bounds = CGDisplayBounds(id)
+        } else { bounds = display() }
         guard point.x.isFinite, point.y.isFinite, !bounds.isEmpty else { return nil }
         return CGPoint(
             x: bounds.minX + min(1, max(0, point.x)) * (bounds.width - 1),
@@ -108,6 +116,53 @@ final class MacEventDriver {
             event?.setIntegerValueField(.mouseEventClickState, value: 1)
         }
         return event
+    }
+
+    private func sendSystem(_ action: SystemAction) -> Bool {
+        switch action {
+        case .missionControl: return chord(kVK_UpArrow, .maskControl)
+        case .previousSpace: return chord(kVK_LeftArrow, .maskControl)
+        case .nextSpace: return chord(kVK_RightArrow, .maskControl)
+        case .nextApp: return chord(kVK_Tab, .maskCommand)
+        case .previousApp: return chord(kVK_Tab, [.maskCommand, .maskShift])
+        case .previousSlide: return chord(kVK_LeftArrow, [])
+        case .nextSlide: return chord(kVK_RightArrow, [])
+        case .playPause: return mediaKey(NX_KEYTYPE_PLAY)
+        case .nextTrack: return mediaKey(NX_KEYTYPE_NEXT)
+        case .previousTrack: return mediaKey(NX_KEYTYPE_PREVIOUS)
+        case .volumeUp: return mediaKey(NX_KEYTYPE_SOUND_UP)
+        case .volumeDown: return mediaKey(NX_KEYTYPE_SOUND_DOWN)
+        case .mute: return mediaKey(NX_KEYTYPE_MUTE)
+        case .brightnessDown: return mediaKey(NX_KEYTYPE_BRIGHTNESS_DOWN)
+        case .brightnessUp: return mediaKey(NX_KEYTYPE_BRIGHTNESS_UP)
+        }
+    }
+
+    private func chord(_ key: Int, _ flags: CGEventFlags) -> Bool {
+        let code = CGKeyCode(key)
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else { return false }
+        down.flags = flags
+        up.flags = flags
+        post(down)
+        post(up)
+        return true
+    }
+
+    /// Auxiliary keys are best effort. Some keyboards, displays and players
+    /// ignore these events. Construct both events before sending either one.
+    private func mediaKey(_ code: Int32) -> Bool {
+        func event(_ state: Int) -> CGEvent? {
+            let data = (Int(code) << 16) | (state << 8)
+            return NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                modifierFlags: .init(rawValue: UInt(state << 8)),
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
+                context: nil, subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS), data1: data, data2: -1)?.cgEvent
+        }
+        guard let down = event(0xA), let up = event(0xB) else { return false }
+        post(down)
+        post(up)
+        return true
     }
 
     // Resolve the current layout each time. For example, "+" can be unshifted

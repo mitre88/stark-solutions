@@ -30,7 +30,7 @@ final class Viewfinder: ObservableObject {
 @MainActor
 final class SessionController: ObservableObject {
     enum Mode { case off, starting, preview, controlling }
-    enum Tracking { case empty, incomplete, single, multiple }
+    enum Tracking { case empty, incomplete, single, multiple, pair }
     enum PrivacyPane: String { case camera = "Camera", accessibility = "Accessibility" }
 
     @Published private(set) var mode = Mode.off
@@ -49,6 +49,23 @@ final class SessionController: ObservableObject {
     let viewfinder = Viewfinder()
     @Published private(set) var testingCamera = false
     @Published private(set) var lastCheck: CameraCheck.Report?
+    @Published private(set) var page = Page.guide
+    @Published private(set) var controls: ControlSettings
+    @Published private(set) var signMode = false
+    @Published private(set) var activeProfile: AppProfile?
+    @Published private(set) var selectedDisplay: CGDirectDisplayID?
+    @Published private(set) var lighting = SceneLight.normal
+    let lab = LabSession()
+    let practice = PracticeSession()
+    var badge: ((String?, CGDirectDisplayID?) -> Void)?
+    var readVisibility: (() -> WindowVisibility?)?
+    private var activeBundle: String?
+    private var paired = false
+    private var pairEngine = PairZoom()
+    private var signRecognizer = SignRecognizer()
+    private var lastAction: TimeInterval = 0
+    private var lastSpecial = -Double.infinity
+    private var badgeText: String?
     private var diagnostic = CameraCheck()
 
     private let camera = CameraPipeline()
@@ -71,8 +88,96 @@ final class SessionController: ObservableObject {
         self.shortcut = shortcut
         self.preferences = preferences
         self.limit = limit
+        let saved = ControlSettings.load(preferences)
+        controls = saved
+        engine = GestureEngine(options: saved.motion)
         profile = PerformanceProfile(rawValue: preferences?.string(forKey: "profile") ?? "") ?? .balanced
         allowHiddenControl = preferences?.object(forKey: "allowHiddenControl") as? Bool ?? true
+    }
+
+    func navigate(_ next: Page) {
+        guard page != next else { return }
+        if mode != .off && (page == .signs || next == .signs) { stop() }
+        if !next.canControl {
+            if controlling { pause() }
+            if next.inSettings && mode != .off { stop() }
+        }
+        lab.reset()
+        practice.cancelDrag()
+        if !controlling { resetGesture() }
+        page = next
+        if !next.canControl { signMode = false }
+        if settings == nil && !testingCamera { notice = nil }
+    }
+
+    func edit(_ apply: (inout ControlSettings) -> Void) {
+        var value = controls
+        apply(&value)
+        guard value != controls else { return }
+        if controlling { pause("Se pausó el control al cambiar la configuración.") }
+        let changedHand = controls.hand != value.hand
+        controls = value
+        if changedHand { lab.reset() }
+        if controls.signs.isEmpty { signMode = false }
+        controls.save(preferences)
+        activeProfile = activeBundle.flatMap { controls.apps[$0] }
+        resetGesture()
+    }
+
+    func beginLab(_ activity: LabSession.Activity) {
+        guard !controlling, !testingCamera, page.inLab,
+              (page == .calibration && activity == .calibrating)
+                || (page == .signs && (activity == .learning || activity == .testing)) else { return }
+        guard activity != .learning || controls.signs.count < 3 else { return }
+        dismissNotice()
+        lab.begin(activity)
+        if mode == .off { start() }
+    }
+
+    func saveCalibration() {
+        guard page == .calibration, let result = lab.calibration else { return }
+        edit { $0.calibration = result }
+        lab.finish("Calibración guardada para la mano \(controls.hand.title.lowercased()).")
+    }
+
+    func saveSign(_ name: String, action: MappedAction) {
+        let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        guard page == .signs, !title.isEmpty, let shape = lab.draft,
+              controls.signs.count < 3, action != .disabled,
+              !controls.signs.contains(where: { $0.shape.overlaps(shape) }) else { return }
+        edit { $0.signs.append(PersonalSign(name: title, shape: shape, action: action)) }
+        lab.finish("Se guardó \(title). Prueba la señal aquí antes de usarla.")
+    }
+
+    func useSigns(_ enabled: Bool) {
+        guard !controlling, page.canControl, !testingCamera, !enabled || !controls.signs.isEmpty else { return }
+        signMode = enabled
+        resetGesture()
+    }
+
+    func changeTarget(_ identifier: String?, at now: TimeInterval = CACurrentMediaTime()) {
+        guard identifier != activeBundle else { return }
+        activeBundle = identifier
+        let next = identifier.flatMap { controls.apps[$0] }
+        if activeProfile != next { activeProfile = next }
+        guard controlling else { return }
+        // Finish any drag in progress, and never carry a candidate click
+        // across an application change.
+        resetGesture()
+        ignoreUntil = now + 0.40
+    }
+
+    func selectDisplay(_ id: CGDirectDisplayID?) {
+        guard selectedDisplay != id else { return }
+        if controlling { pause("Cambió la pantalla. Vuelve a activar el control.") }
+        selectedDisplay = id
+        (driver as? MacEventDriver)?.selectedDisplay = id
+        resetGesture()
+    }
+
+    func screensChanged(_ ids: [CGDirectDisplayID]) {
+        if let selectedDisplay, !ids.contains(selectedDisplay) { selectDisplay(nil) }
+        else if controlling { pause("Cambió la distribución de pantallas. Vuelve a activar el control.") }
     }
 
     func selectProfile(_ value: PerformanceProfile) {
@@ -128,19 +233,23 @@ final class SessionController: ObservableObject {
     /// Optional, time-limited preview for checking hardware. Only aggregate counts
     /// go to the invoking terminal. No images or landmarks are exported.
     func runCameraCheck() {
-        guard mode == .off else { return }
+        guard mode == .off, page.canControl else { return }
+        signMode = false
         diagnostic = CameraCheck()
         testingCamera = true
         start()
         let run = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
             guard let self, self.generation == run, self.testingCamera else { return }
-            self.stop("Prueba cancelada por tiempo de espera.")
+            if AVCaptureDevice.authorizationStatus(for: .video) != .authorized {
+                self.stop("Prueba cancelada. Revisa el permiso de cámara y pulsa Probar 10 s.")
+                self.settings = .camera
+            } else { self.stop("La prueba caducó. Pulsa Probar 10 s para repetirla.") }
         }
     }
 
     func start() {
-        guard mode == .off else { return }
+        guard mode == .off, !page.inSettings, page != .signs || lab.activity != .idle else { return }
         // Never attach the previous run's measurements to a rejected start.
         lastCheck = nil
         guard visibility != .hidden, limit != .critical else {
@@ -217,7 +326,8 @@ final class SessionController: ObservableObject {
 
     func toggleControl(now: TimeInterval = CACurrentMediaTime()) {
         if controlling { pause(); return }
-        guard !testingCamera, mode == .preview, visibility != .hidden, tracking != .multiple else { return }
+        guard page.canControl, !testingCamera, mode == .preview, visibility != .hidden,
+              tracking != .multiple, !signMode || !controls.signs.isEmpty else { return }
         guard (0...0.30).contains(now - lastFrame) else {
             notice = "Espera a recibir video reciente antes de activar el control."
             return
@@ -237,6 +347,7 @@ final class SessionController: ObservableObject {
         notice = nil
         lastHand = now
         ignoreUntil = now + 0.60
+        lastAction = now
         mode = .controlling
         waitingForHand = false
         configureBudget()
@@ -259,7 +370,12 @@ final class SessionController: ObservableObject {
 
     private func resetGesture() {
         driver.releaseDrag()
-        _ = engine.reset()
+        engine = GestureEngine(options: controls.motion)
+        pairEngine = PairZoom()
+        paired = false
+        signRecognizer = SignRecognizer(requireNeutral: signMode)
+        lastSpecial = -.infinity
+        if badgeText != nil { badge?(nil, nil); badgeText = nil }
         gesture = .idle
         feedback = nil
     }
@@ -273,6 +389,7 @@ final class SessionController: ObservableObject {
                 result += "\(m.frames.framesPerSecond) fps · mediana \(m.frames.latencyMS) ms · p95 \(m.frames.p95MS) ms"
                 if let cpu = m.cpuPercent { result += " · CPU \(cpu) %" }
                 if let ram = m.peakMiB { result += " · pico \(ram) MiB" }
+                if let power = m.powerMW { result += " · proceso \(power) mW" }
                 result += "\n"
             }
             diagnostic = CameraCheck()
@@ -285,6 +402,10 @@ final class SessionController: ObservableObject {
         resetGesture()
         mode = .off
         camera.stop()
+        signMode = false
+        lighting = .normal
+        lab.cancelRecording()
+        practice.cancelDrag()
         viewfinder.frame = nil
         tracking = .empty
         plan = .off
@@ -298,6 +419,9 @@ final class SessionController: ObservableObject {
 
     func check(at now: TimeInterval) {
         if feedback != nil, now >= feedbackUntil { feedback = nil }
+        // AppKit may coalesce visibility changes. Reuse this active-session
+        // timer instead of waking the process when the camera is off.
+        if mode != .off, let current = readVisibility?() { setVisibility(current) }
         guard mode != .off else { return }
         if testingCamera, let report = diagnostic.report(at: now) {
             lastCheck = report
@@ -313,6 +437,8 @@ final class SessionController: ObservableObject {
                 pause("Control pausado por retraso de la cámara.")
             } else if now - lastHand > 5 {
                 pause("Control pausado tras cinco segundos sin detectar tu mano.")
+            } else if now - lastAction > 60 {
+                pause("Control pausado tras un minuto sin acciones.")
             } else if !driver.isAuthorized {
                 pause("Se perdió el permiso de Accesibilidad.")
                 settings = .accessibility
@@ -340,15 +466,18 @@ final class SessionController: ObservableObject {
             if let sample = meter.record(captured: time, received: now, rendered: rendered) {
                 let current = ProcessSample.read(at: now)
                 let cpu = processSample.flatMap { current?.utilization(since: $0) }
-                let next = RuntimeMetrics(frames: sample, cpuPercent: cpu, peakMiB: current?.peakMiB)
+                let power = processSample.flatMap { current?.milliwatts(since: $0) }
+                let next = RuntimeMetrics(frames: sample, cpuPercent: cpu, peakMiB: current?.peakMiB, powerMW: power)
                 if metrics != next { metrics = next }
                 processSample = current
             }
         }
 
+        if visibility != .hidden && lighting != frame.lighting { lighting = frame.lighting }
         let next: Tracking
         if frame.multipleHands {
-            next = .multiple
+            next = controls.pairZoom && !signMode && !testingCamera
+                && PairZoom.distance(frame.hands) != nil ? .pair : .multiple
         } else if let pose = frame.pose {
             next = pose.isTrackable ? .single : .incomplete
         } else {
@@ -357,30 +486,92 @@ final class SessionController: ObservableObject {
         if tracking != next { tracking = next }
         if next == .multiple, controlling {
             pause("Detecté dos manos. Deja solo una a la vista y reactiva el control.")
+        } else if paired && next != .pair && controlling {
+            pause("Terminó el zoom a dos manos. Reactiva el control para continuar.")
+        } else if next == .pair && engine.gesture == .dragging && controlling {
+            pause("Se soltó el arrastre al entrar la segunda mano.")
         }
         guard mode != .off else { return }
-        if next == .single { lastHand = time }
+        if next == .single || next == .pair { lastHand = time }
         let waiting = !controlling && time - lastHand >= 1.5
         if waiting != waitingForHand {
             waitingForHand = waiting
             configureBudget()
         }
         guard !controlling || time >= ignoreUntil else { return }
-        let commands = engine.update(next == .single ? frame.pose : nil, at: time)
-        if visibility != .hidden, gesture != engine.gesture { gesture = engine.gesture }
+        let hand = next == .single ? frame.pose : nil
+        if page == .calibration || page == .signs {
+            let wasActive = lab.activity != .idle
+            lab.receive(hand, at: time, signs: controls.signs)
+            // Keep the draft in memory for explicit confirmation, but do not
+            // keep the camera running while the user names it or reads a result.
+            if wasActive && lab.activity == .idle { stop() }
+            return
+        }
+        if page.inSettings { return }
+        let commands: [Command]
+        let recognized: Gesture
+        if next == .pair {
+            if !paired {
+                resetGesture()
+                practice.cancelDrag()
+                paired = true
+            }
+            commands = pairEngine.update(frame.hands, at: time)
+            recognized = pairEngine.active ? .zooming : .idle
+        } else if signMode {
+            recognized = .idle
+            if let index = signRecognizer.update(hand, templates: controls.signs.map(\.shape), at: time),
+               let action = controls.signs[index].action.command {
+                commands = [action]
+            } else { commands = [] }
+        } else {
+            if paired { resetGesture() }
+            let raw = engine.update(hand, at: time)
+            recognized = engine.gesture
+            if page == .practice || testingCamera { commands = raw }
+            else {
+                let layout = controls.actions(for: activeBundle)
+                commands = raw.compactMap { command in
+                    if layout.tap != .click {
+                        switch command {
+                        case .dragStart, .drag, .dragEnd: return nil
+                        default: break
+                        }
+                    }
+                    return layout.translate(command)
+                }
+            }
+        }
+        if (visibility != .hidden || controls.showBadge), gesture != recognized { gesture = recognized }
         if testingCamera {
             diagnostic.record(captured: time, received: now, rendered: rendered,
                               hand: next == .single, gesture: gesture != .idle)
         }
+        if page == .practice {
+            if hand == nil { practice.cancelDrag() }
+            for command in commands { practice.accept(command) }
+            return
+        }
         for command in commands {
-            if controlling && !driver.send(command) {
+            if recognized == .zooming, command != .zoomIn && command != .zoomOut {
+                guard time - lastSpecial >= 0.48 else { continue }
+                lastSpecial = time
+            }
+            if controlling && page.canControl && !testingCamera && !driver.send(command) {
                 pause("No se pudo enviar la acción. Revisa Accesibilidad y la distribución del teclado.")
                 return
             }
-            if visibility != .hidden, let label = command.feedback {
+            if controlling { lastAction = time }
+            if (visibility != .hidden || controls.showBadge), let label = command.feedback {
                 feedback = label
                 feedbackUntil = now + 0.65
             }
+        }
+        if controlling && controls.showBadge {
+            let label = feedback ?? Guide(gesture)?.title(for: controls.actions(for: activeBundle))
+                ?? (signMode ? "Mis señales" : (next == .empty ? "Buscando mano" : "Control activo"))
+            if badgeText != label { badgeText = label; badge?(label, selectedDisplay) }
         }
     }
 }
@@ -388,6 +579,7 @@ final class SessionController: ObservableObject {
 private extension Command {
     var feedback: String? {
         switch self {
+        case .system(let action): return action.title
         case .click: return "Clic"
         case .back: return "Atrás"
         case .forward: return "Adelante"

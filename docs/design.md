@@ -1,36 +1,40 @@
 # Interfaz y accesibilidad
 
-La versión 0.2 utiliza una superficie blanca, una barra lateral gris y un acento azul. El objetivo es que puedas aprender un gesto sin activar la cámara y distinguir inmediatamente un ensayo del control de otras aplicaciones.
+La versión 0.3 abre con fondo blanco, barra lateral gris y acento azul. En **Ajustes → General** puedes elegir Claro, Oscuro o Translúcido. Si activas **Reducir transparencia** en macOS, la opción translúcida usa superficies sólidas.
 
-## Qué mirar
+![Laboratorio en modo oscuro, con la cámara apagada](practice-dark.png)
 
-- **Barra superior.** El icono y el texto indican cámara apagada, inicio, prueba, vista previa o control activo. Durante el control se mantiene visible el atajo de parada.
-- **Barra izquierda.** Hay seis gestos y un acceso a Rendimiento. El elemento seleccionado combina fondo azul, texto blanco e indicador de dirección. Cuando Vision reconoce un gesto, el panel señala la acción correspondiente.
-- **Área central.** Con la cámara apagada puedes elegir cada uno de los tres pasos. Las flechas indican la dirección y los círculos marcan los dedos que intervienen. Los pasos se dibujan cuando cambias la selección. La guía no usa reproducción en bucle.
-- **Vista previa.** Al iniciar la cámara, las líneas y los puntos se superponen al video en espejo. La banda inferior muestra el gesto, la tasa de análisis y la latencia. Si faltan puntos se pide mostrar la muñeca y los dedos.
-- **Barra inferior.** La acción principal cambia según el estado de la sesión. Probar 10 s mantiene bloqueado el envío de eventos. Apagar cámara y el atajo de parada están disponibles durante el control.
+## Orientarse en la ventana
 
-## Paleta
+- **Barra superior.** El icono y el texto distinguen cámara apagada, inicio, prueba, vista previa y control activo. El atajo de parada se mantiene visible cuando la Mac acepta gestos.
+- **Guía.** Los seis gestos tienen tres pasos ilustrados y una explicación en texto. La barra lateral y las instrucciones cambian si se reasigna la pinza o un deslizamiento. El perfil de la aplicación activa tiene prioridad. Con el zoom a dos manos habilitado puedes alternar entre las ilustraciones de una y dos manos.
+- **Laboratorio.** La práctica muestra el ejercicio, el objetivo, una tira con el nombre y el estado de los seis pasos y una indicación para el método de entrada activo. Las herramientas de calibración y aprendizaje piden confirmación antes de guardar.
+- **Ajustes.** General, Movimiento, Acciones y Por aplicación comparten controles nativos. Los paneles permiten desplazamiento vertical en ventanas pequeñas. Entrar en ajustes detiene la captura.
+- **Rendimiento.** Puedes abrirlo desde cualquier sección con el botón de la barra izquierda o ⌘,. Al pasar el puntero por una lectura aparece su explicación. Una raya representa un dato pendiente o no disponible.
+- **Vista previa.** Las articulaciones se superponen al video en espejo. Los dedos que hacen la pinza destacan por tamaño. La segunda mano usa un trazo ámbar y el texto indica si se aceptó el par. Si faltan puntos, la guía pide mostrar los dedos y la muñeca.
+- **Indicador flotante.** Se activa en General y solo se muestra durante el control. Indica el gesto o acción y cómo detenerlo. No intercepta clics ni cambia la aplicación activa.
 
-| Función | sRGB |
-| --- | --- |
-| Fondo | `#FFFFFF` |
-| Barra lateral y lecturas | `#F5F7FA` |
-| Separadores | `#DCE2EB` |
-| Texto principal | `#182335` |
-| Texto secundario | `#526079` |
-| Acción y selección | `#125CDA` |
-| Texto azul sobre fondo claro | `#0B4AB9` |
-| Superficie azul clara | `#EAF2FF` |
-| Avisos que requieren intervención | `#94330E` |
+## Paleta sRGB
 
-La ventana conserva el estilo claro aunque el escritorio use modo oscuro. El texto utiliza la fuente del sistema y las cifras del panel usan dígitos monoespaciados. El panel comparte las [definiciones de color y botones](../Sources/StarkSolutions/Palette.swift) con la guía.
+| Función | Claro | Oscuro |
+| --- | --- | --- |
+| Fondo | `#FFFFFF` | `#141C2B` |
+| Barra lateral y lecturas | `#F5F7FA` | `#1B263A` |
+| Separadores | `#DCE2EB` | `#354764` |
+| Texto principal | `#182335` | `#F4F7FF` |
+| Texto secundario | `#526079` | `#BBC8E3` |
+| Acción y selección | `#125CDA` | `#125CDA` |
+| Texto azul | `#0B4AB9` | `#93C5FF` |
+| Superficie azul | `#EAF2FF` | `#203B65` |
+| Avisos que requieren intervención | `#94330E` | `#FFB793` |
+
+La tipografía es la del sistema. Las cifras en directo tienen ancho fijo para que su actualización no mueva el texto contiguo. La [paleta y los botones](../Sources/StarkSolutions/Palette.swift) son compartidos. La guía usa [trazos vectoriales](../Sources/StarkSolutions/GestureDiagram.swift) y se redibuja al cambiar de paso. No mantiene una animación en bucle.
 
 ## Al contribuir
 
-1. Comprueba la ventana a 930 × 632 y 1056 × 704 puntos. Revisa también avisos largos, permisos denegados, la vista previa y la escala Retina.
-2. Usa controles de SwiftUI accesibles desde teclado y etiquetas para VoiceOver. Los botones de paso indican su posición y el estado seleccionado. Cada ilustración debe tener instrucciones equivalentes en texto.
-3. Conserva texto legible sin depender del color. La acción principal, los mensajes y el recorrido de los dedos deben distinguirse en una captura en escala de grises.
-4. Usa imágenes sintéticas o capturas con la cámara apagada. Evita incluir video real, información personal y datos de otras aplicaciones en una contribución.
+1. Comprueba la ventana a 930 × 632 y 1056 × 704 puntos. Revisa mensajes largos, cambios de perfil, cámara denegada y segunda mano. Prueba los tres estilos, con la transparencia del sistema permitida y reducida.
+2. Conserva el acceso desde teclado y etiquetas para VoiceOver. Los botones de paso indican su posición y selección. Toda ilustración debe tener instrucciones equivalentes en texto. Cada ejercicio debe identificar la acción en curso sin depender solo del color.
+3. Comprueba que los controles de apagado y el estado estén visibles en la ventana mínima. No pidas permisos desde un panel informativo.
+4. Adjunta solo vistas con la cámara apagada o datos generados para pruebas. Omite nombres de aplicaciones personales, perfiles reales, información de pantallas y puntos de manos reales.
 
-La guía usa [trazos vectoriales de SwiftUI](../Sources/StarkSolutions/GestureDiagram.swift). Los dibujos sirven para enseñar la postura. La detección solo recibe articulaciones extraídas de la cámara por Vision.
+[Laboratorio](laboratory.md) · [Rendimiento](performance.md) · [Verificación](verification.md)

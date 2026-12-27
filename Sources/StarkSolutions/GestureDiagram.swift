@@ -5,8 +5,10 @@ import SwiftUI
 struct GestureDiagram: View {
     let guide: Guide
     let step: Int
+    var paired = false
 
     private var pose: Shape {
+        if paired { return .pinch }
         switch (guide, step) {
         case (.zoom, 1): return .spread
         case (.zoom, _): return .okay
@@ -31,9 +33,20 @@ struct GestureDiagram: View {
                 }
             }
             canvas.fill(dots, with: .color(Color.accentBlue.opacity(0.13)))
-            let scale = size.height / 352
+            let scale = paired ? min(size.height / 345, size.width / 770) : size.height / 352
             canvas.translateBy(x: center.x, y: center.y)
             canvas.scaleBy(x: scale, y: scale)
+            if paired {
+                let separation: CGFloat = step == 1 ? 218 : 159
+                for direction: CGFloat in [-1, 1] {
+                    var hand = canvas
+                    hand.scaleBy(x: direction, y: 1)
+                    hand.translateBy(x: separation - 191, y: -194)
+                    drawHand(in: &hand)
+                    drawMotion(in: &hand)
+                }
+                return
+            }
             canvas.translateBy(x: -191, y: -170)
             for radius: CGFloat in [128, 158] {
                 let ring = Path(ellipseIn: CGRect(x: 191 - radius, y: 170 - radius, width: radius * 2, height: radius * 2))
@@ -44,7 +57,7 @@ struct GestureDiagram: View {
             drawMotion(in: &canvas)
         }
         .background {
-            RadialGradient(colors: [Color(hex: 0xDCEAFF), Color(hex: 0xF4F8FF)],
+            RadialGradient(colors: [Color.adaptive(0xDCEAFF, 0x24406A), Color.adaptive(0xF4F8FF, 0x19263A)],
                            center: .center, startRadius: 0, endRadius: 300)
         }
         .accessibilityHidden(true)
@@ -183,7 +196,10 @@ struct GestureDiagram: View {
         switch pose {
         case .okay, .pinch:
             target(&canvas, 90, 148)
-            if guide == .zoom && step == 0 {
+            if paired {
+                if step == 1 { arrow(&canvas, 132, 58, 106, 0) }
+                if step == 2 { arrow(&canvas, 238, 58, -106, 0) }
+            } else if guide == .zoom && step == 0 {
                 arrow(&canvas, 66, 130, -39, -32)
                 arrow(&canvas, 65, 165, -42, 30)
             } else if guide == .zoom {

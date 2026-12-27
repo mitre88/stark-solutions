@@ -1,16 +1,26 @@
 import SwiftUI
 
-/// The studio deliberately uses a light surface, including in a dark desktop.
+/// The original white, gray and blue palette is the default. System-resolved
+/// swatches make the same hierarchy usable in the optional dark appearance.
 extension Color {
-    static let ink = Color(hex: 0x182335)
-    static let secondaryInk = Color(hex: 0x526079)
-    static let mutedInk = Color(hex: 0x62708A)
+    static let surface = adaptive(0xFFFFFF, 0x141C2B)
+    static let ink = adaptive(0x182335, 0xF4F7FF)
+    static let secondaryInk = adaptive(0x526079, 0xBBC8E3)
+    static let mutedInk = adaptive(0x62708A, 0xA5B7D5)
     static let accentBlue = Color(hex: 0x125CDA)
-    static let strongBlue = Color(hex: 0x0B4AB9)
-    static let powder = Color(hex: 0xEAF2FF)
-    static let panel = Color(hex: 0xF5F7FA)
-    static let dividerLine = Color(hex: 0xDCE2EB)
-    static let alertInk = Color(hex: 0x94330E)
+    static let strongBlue = adaptive(0x0B4AB9, 0x93C5FF)
+    static let powder = adaptive(0xEAF2FF, 0x203B65)
+    static let panel = adaptive(0xF5F7FA, 0x1B263A)
+    static let dividerLine = adaptive(0xDCE2EB, 0x354764)
+    static let alertInk = adaptive(0x94330E, 0xFFB793)
+
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255,
+                           green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
 
     init(hex: UInt32) {
         self.init(.sRGB, red: Double(hex >> 16 & 255) / 255,
@@ -36,7 +46,7 @@ struct StudioButton: ButtonStyle {
             .frame(height: 42)
             .background {
                 RoundedRectangle(cornerRadius: 11)
-                    .fill(primary ? Color.accentBlue : .white)
+                    .fill(primary ? Color.accentBlue : .surface)
                     .shadow(color: (primary ? Color.strongBlue : .ink).opacity(0.10), radius: 3, y: 2)
             }
             .overlay {

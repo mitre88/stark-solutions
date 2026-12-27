@@ -8,13 +8,18 @@ struct CameraFrame {
     let image: CGImage?
     let pose: HandPose?
     let multipleHands: Bool
+    let hands: [HandPose]
+    let lighting: SceneLight
     /// Host time at capture, before inference and UI scheduling.
     let timestamp: TimeInterval
 
-    init(image: CGImage?, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval) {
+    init(image: CGImage?, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval,
+         pair: [HandPose] = [], lighting: SceneLight = .normal) {
         self.image = image
         self.pose = multipleHands ? nil : pose
         self.multipleHands = multipleHands
+        self.hands = multipleHands ? Array(pair.prefix(2)) : pose.map { [$0] } ?? []
+        self.lighting = lighting
         self.timestamp = timestamp
     }
 }
@@ -233,12 +238,26 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
 final class HandAnalyzer {
     private lazy var context = CIContext(options: [.cacheIntermediates: false])
     private let request = VNDetectHumanHandPoseRequest()
+    private var nextMeter = -Double.infinity
+    private var lighting: SceneLight = .normal
     private enum AnalysisError: Error { case previewUnavailable }
 
     init() { request.maximumHandCount = 2 }
 
     func analyze(_ buffer: CVPixelBuffer, at timestamp: TimeInterval, drawPreview: Bool = true) throws -> CameraFrame {
-        try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request])
+        if timestamp >= nextMeter {
+            nextMeter = timestamp + 0.50
+            lighting = SceneLight.measure(buffer, previous: lighting)
+        }
+        let corrected: CIImage?
+        if let ev = lighting.correction {
+            let result = CIImage(cvPixelBuffer: buffer).applyingFilter("CIExposureAdjust", parameters: ["inputEV": ev])
+            try VNImageRequestHandler(ciImage: result, orientation: .up).perform([request])
+            corrected = result
+        } else {
+            try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request])
+            corrected = nil
+        }
         let observations = request.results ?? []
         let width = Double(CVPixelBufferGetWidth(buffer))
         let height = Double(CVPixelBufferGetHeight(buffer))
@@ -246,25 +265,26 @@ final class HandAnalyzer {
         // CIContext allocation or SwiftUI viewfinder publication.
         var image: CGImage?
         if drawPreview {
-            let mirror = CIImage(cvPixelBuffer: buffer).oriented(.upMirrored)
+            let mirror = (corrected ?? CIImage(cvPixelBuffer: buffer)).oriented(.upMirrored)
             let scale = min(1, 960 / width)
             let preview = mirror.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             image = context.createCGImage(preview, from: preview.extent)
             if image == nil { throw AnalysisError.previewUnavailable }
         }
-        var pose: HandPose?
-        if observations.count == 1 {
-            let detected = try observations[0].recognizedPoints(.all)
+        var poses = [HandPose]()
+        for observation in observations.prefix(2) {
+            let detected = try observation.recognizedPoints(.all)
             var points: [StarkCore.Joint: CGPoint] = [:]
             for (key, joint) in Self.joints {
                 guard let point = detected[key] else { continue }
                 points[joint] = Self.previewPoint(point.location, confidence: point.confidence)
             }
             if !points.isEmpty {
-                pose = HandPose(points: points, aspectRatio: width / height)
+                poses.append(HandPose(points: points, aspectRatio: width / height))
             }
         }
-        return CameraFrame(image: image, pose: pose, multipleHands: observations.count > 1, timestamp: timestamp)
+        return CameraFrame(image: image, pose: poses.first, multipleHands: observations.count > 1,
+                           timestamp: timestamp, pair: poses, lighting: lighting)
     }
 
     static func previewPoint(_ location: CGPoint, confidence: Float) -> CGPoint? {
@@ -281,4 +301,49 @@ final class HandAnalyzer {
         .ringMCP: .ringMCP, .ringPIP: .ringPIP, .ringDIP: .ringDIP, .ringTip: .ringTip,
         .littleMCP: .littleMCP, .littlePIP: .littlePIP, .littleDIP: .littleDIP, .littleTip: .littleTip
     ]
+}
+
+/// Read a sparse grid twice per second. Use the camera's Y plane when
+/// possible. Apply a bounded software correction without locking the device
+/// exposure or changing the image supplied to other camera clients.
+enum SceneLight {
+    case normal, dark, bright
+
+    var correction: Double? {
+        switch self {
+        case .normal: return nil
+        case .dark: return 0.85
+        case .bright: return -0.50
+        }
+    }
+
+    static func measure(_ buffer: CVPixelBuffer, previous: SceneLight) -> Self {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let planar = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            || format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard planar || format == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return .normal }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let data = planar ? CVPixelBufferGetBaseAddressOfPlane(buffer, 0) : CVPixelBufferGetBaseAddress(buffer)
+        guard let data else { return .normal }
+        let row = planar ? CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) : CVPixelBufferGetBytesPerRow(buffer)
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        var sum = 0
+        for i in 0..<9 {
+            let pixels = data.advanced(by: row * ((2 * i + 1) * h / 18)).assumingMemoryBound(to: UInt8.self)
+            for j in 0..<16 {
+                let x = (2 * j + 1) * w / 32
+                if planar {
+                    sum += Int(pixels[x])
+                } else {
+                    let b = Int(pixels[x * 4]), g = Int(pixels[x * 4 + 1]), r = Int(pixels[x * 4 + 2])
+                    sum += (r * 54 + g * 183 + b * 19) >> 8
+                }
+            }
+        }
+        let light = sum / 144
+        if light < (previous == .dark ? 78 : 63) { return .dark }
+        if light > (previous == .bright ? 184 : 204) { return .bright }
+        return .normal
+    }
 }

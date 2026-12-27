@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         English or Spanish is welcome. Puedes escribir en español.
-        Keep this report text-only. Omit footage, personal information and raw logs.
+        Keep this report text-only. Omit footage, learned sign values, app lists, personal information and raw logs.
         For unexpected camera access or input while control is off, [report privately](https://github.com/mitre88/stark-solutions/security/advisories/new).
   - type: input
     id: environment
@@ -23,6 +23,9 @@ body:
         - Build or launch
         - Camera startup or permissions
         - Preview with control off
+        - Practice, calibration or sign learning
+        - Gesture settings or application profiles
+        - Two-hand zoom or display changes
         - System control enabled
         - Performance or background use
         - Other
@@ -32,7 +35,7 @@ body:
     id: workload
     attributes:
       label: Performance profile, window visibility and relevant readings (optional)
-      description: For performance reports, use Rendimiento. Type only the numbers and context. Do not share a camera screenshot.
+      description: Use Rendimiento. Type only the numbers and context. Process mW is optional. Omit screenshots of the camera.
       placeholder: "Equilibrado, visible behind another app, preview only, 12 fps, 42 ms"
   - type: textarea
     id: steps

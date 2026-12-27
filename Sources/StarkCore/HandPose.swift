@@ -30,4 +30,12 @@ public enum Command: Equatable, Sendable {
     case move(CGPoint), click, dragStart, drag(CGPoint), dragEnd
     case scroll(dx: Int, dy: Int)
     case zoomIn, zoomOut, back, forward
+    case system(SystemAction)
+}
+
+/// A closed set. No scripts, URLs or arbitrary key combinations can be loaded.
+public enum SystemAction: String, CaseIterable, Codable, Sendable {
+    case missionControl, previousSpace, nextSpace, nextApp, previousApp
+    case previousSlide, nextSlide, playPause, previousTrack, nextTrack
+    case volumeDown, volumeUp, mute, brightnessDown, brightnessUp
 }

@@ -80,3 +80,37 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertNil(frame.pose)
     }
 }
+
+extension CameraPipelineTests {
+    func testSoftwareMeterUsesYUVAndHysteresisWithoutCameraAccess() throws {
+        var result: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, nil, &result)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let buffer = try XCTUnwrap(result)
+        func setLevel(_ value: Int32) throws {
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            for plane in 0...1 {
+                let bytes = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, plane))
+                let count = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * CVPixelBufferGetHeightOfPlane(buffer, plane)
+                memset(bytes, plane == 0 ? value : 128, count)
+            }
+        }
+        try setLevel(42)
+        XCTAssertEqual(SceneLight.measure(buffer, previous: .normal), .dark)
+        let analyzer = HandAnalyzer()
+        let dim = try analyzer.analyze(buffer, at: 1, drawPreview: false)
+        XCTAssertEqual(dim.lighting, .dark)
+        XCTAssertNil(dim.image)
+        try setLevel(69)
+        XCTAssertEqual(SceneLight.measure(buffer, previous: .dark), .dark)
+        XCTAssertEqual(SceneLight.measure(buffer, previous: .normal), .normal)
+        try setLevel(220)
+        XCTAssertEqual(SceneLight.measure(buffer, previous: .normal), .bright)
+        let bright = try analyzer.analyze(buffer, at: 1.6)
+        XCTAssertEqual(bright.lighting, .bright)
+        XCTAssertNotNil(bright.image)
+        try setLevel(112)
+        XCTAssertEqual(SceneLight.measure(buffer, previous: .bright), .normal)
+    }
+}

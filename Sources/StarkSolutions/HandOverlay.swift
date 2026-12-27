@@ -9,12 +9,14 @@ struct HandOverlay: View {
 
     var body: some View {
         ZStack {
-            Color.ink
+            Color(hex: 0x142034)
             if let frame = viewfinder.frame, let image = frame.image {
                 Image(decorative: image, scale: 1)
                     .resizable().aspectRatio(contentMode: .fit)
                     .overlay {
-                        if let pose = frame.pose { Skeleton(points: pose.points) }
+                        ForEach(frame.hands.indices, id: \.self) { index in
+                            Skeleton(points: frame.hands[index].points, secondary: index > 0)
+                        }
                     }
             } else if loading {
                 VStack(spacing: 12) {
@@ -29,6 +31,7 @@ struct HandOverlay: View {
 
 private struct Skeleton: View {
     let points: [Joint: CGPoint]
+    let secondary: Bool
 
     private static let chains: [[Joint]] = [
         [.wrist, .thumbCMC, .thumbMP, .thumbIP, .thumbTip],
@@ -41,7 +44,7 @@ private struct Skeleton: View {
 
     var body: some View {
         Canvas { context, size in
-            let signal = Color(hex: 0x75C7FF)
+            let signal = Color(hex: secondary ? 0xFFCD6C : 0x75C7FF)
             let positions = points.mapValues { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
             var bones = Path()
             for chain in Self.chains {

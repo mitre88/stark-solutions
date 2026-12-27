@@ -7,17 +7,26 @@ struct StarkApp: App {
     )
 
     @State private var requestedCheck = CommandLine.arguments.contains("--camera-check")
+    @StateObject private var badge = GestureBadge()
 
     var body: some Scene {
         Window("Stark Solutions", id: "studio") {
             Studio(session: session)
                 .background { WindowMonitor(session: session).frame(width: 0, height: 0) }
                 .onAppear {
+                    session.badge = { [badge] title, display in badge.show(title, display: display) }
+                    session.changeTarget(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
                     session.updateEnergy(.current)
                     if requestedCheck {
                         requestedCheck = false
                         session.runCameraCheck()
                     }
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { _ in
+                    session.changeTarget(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+                    session.screensChanged(DisplayChoice.available.map(\.id))
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
                     .receive(on: RunLoop.main)) { _ in session.updateEnergy(.current) }
@@ -60,7 +69,7 @@ private struct StatusMenu: View {
         Divider()
         Button("Mostrar Stark Solutions") {
             openWindow(id: "studio")
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         }
         if session.controlling {
             if session.visibility != .hidden {

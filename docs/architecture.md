@@ -1,53 +1,57 @@
 # Architecture
 
-The executable owns hardware, lifecycle and permissions. The `StarkCore` library accepts plain values, so contributors can replay a hand movement without a camera or access to the desktop.
+`StarkCore` accepts values and monotonically increasing timestamps. It has no access to AppKit, a capture session or the event sink. The `StarkSolutions` executable owns system integration. The project has no third-party runtime dependencies.
 
 ```text
-Built-in camera → AVFoundation → Vision → mirrored CameraFrame
-                                                  │
-                                   ┌──────────────┴──────────────┐
-                              Viewfinder                   GestureEngine
-                                                                 │
-                                                       SessionController
-                                                          │           │
-                                                   Preview label   Armed only
-                                                                      │
-                                                               MacEventDriver
+Built-in camera → AVFoundation → HandAnalyzer → latest CameraFrame
+                                              ├─ Viewfinder (visible only)
+                                              └─ SessionController
+                                                 ├─ camera check → counters
+                                                 ├─ calibration / learning → draft
+                                                 ├─ practice → local board
+                                                 └─ guide / performance
+                                                    ├─ preview → labels
+                                                    └─ armed → MacEventDriver
 ```
 
-## Frame coordinates and scheduling
+## Frames and scheduling
 
-[CameraPipeline](../Sources/StarkSolutions/CameraPipeline.swift) selects a built-in wide-angle video device and excludes Continuity Camera. It prefers 1280 × 720 with a medium preset fallback. Session changes and inference run on separate serial queues so that stopping the camera does not wait for model warmup. AVFoundation drops late buffers. A locked slot holds at most one frame awaiting delivery to the main thread.
+[CameraPipeline](../Sources/StarkSolutions/CameraPipeline.swift) selects a built-in wide-angle device and excludes Continuity Camera. It prefers 1280 × 720 with a medium fallback. Session changes and inference run on separate serial queues. AVFoundation drops late buffers. A locked slot holds at most one frame awaiting delivery to the main thread. Each start creates a fresh stream. Stopping invalidates callbacks from that generation.
 
-[Vision](https://developer.apple.com/documentation/vision/detecting-hand-poses-with-vision) analyzes the original upright buffer, looking for up to two hands. Single-hand coordinates with confidence at least 0.35 map to `(1 − x, 1 − y)` in the mirrored preview. Uncertain joints stay missing. All distances use the frame aspect ratio and wrist-to-middle-knuckle length. Never mirror the landmarks again downstream. Two detected hands hide the control pose. An incomplete pose can appear on the overlay for feedback but cannot keep a control session active.
+[Vision](https://developer.apple.com/documentation/vision/detecting-hand-poses-with-vision) looks for up to two hands. A 16 × 9 sample of the luma plane or BGRA buffer runs at most twice per second. Hysteresis limits toggling around the thresholds. In dim or bright scenes Core Image applies +0.85 or −0.50 EV to the input of Vision and the mirrored preview. The device exposure is unchanged. In normal light Vision consumes the original pixel buffer directly.
 
-## Energy and visibility
+Joints with confidence of at least 0.35 map to `(1 − x, 1 − y)` in the mirrored preview. An incomplete skeleton can be displayed but cannot keep control armed. Distances account for aspect ratio and wrist-to-middle-knuckle length. A multi-hand frame has no single control pose, even if only one hand has usable landmarks.
 
-[WindowMonitor](../Sources/StarkSolutions/WindowMonitor.swift) observes the studio window and differentiates a visible background window, an occluded or minimized one, and an actual close. Losing focus alone does not interrupt control. The hidden control preference and selected profile persist in UserDefaults. Camera authorization, poses, diagnostics and the armed state are never written to preferences.
+[CapturePlan](../Sources/StarkSolutions/Performance.swift) selects analysis and drawing budgets using the profile, visibility, absence of a hand and power or thermal state. Two independent deadline samplers skip work before Vision and before drawing. They preserve fractional rates such as 24 fps on a 30 Hz input without queuing overdue work. Vision receives the full resolution. Preview images are at most 960 pixels wide.
 
-[CapturePlan](../Sources/StarkSolutions/Performance.swift) computes a budget from the profile, visibility, missing-hand interval and system power or thermal state. The session passes that value to the capture queue under the same lock as the frame mailbox. A pair of deadline samplers skips unnecessary Vision work before inference and independently skips preview rendering after inference. The samplers preserve a fractional rate such as 24 fps on a 30 Hz camera and never try to catch up by queuing old frames.
+[WindowMonitor](../Sources/StarkSolutions/WindowMonitor.swift) observes the studio window. Losing focus alone permits control. The active-session watchdog rechecks the window because ordering out an already occluded window can leave no new visibility notification. Hiding a preview stops capture. Hidden control can continue if enabled. It immediately drops retained images, stops drawing and publishing measurements, and discards images already in flight. Closing the window, sleep or an inactive user session stops capture and control.
 
-Vision receives full-size buffers. The mirrored preview is limited to 960 pixels wide and is optional. The controller discards retained images immediately when the studio becomes hidden, including a late frame already in flight. If control continues, the analysis queue sends only pose data and timestamps. If control is off or paused, hiding the studio ends capture entirely.
+[FrameMeter and ProcessSample](../Sources/StarkSolutions/Performance.swift) report about once per second while visible. CPU and peak resident memory use `getrusage`. On systems exposing a positive process energy counter, the difference between `ri_energy_nj` samples divided by elapsed seconds and 1,000,000 gives estimated mean process power in mW. Missing or regressing counters produce an unavailable reading. [CameraCheck](../Sources/StarkSolutions/CameraCheck.swift) holds bounded samples for a ten-second report. Its aggregate summary expires at the next camera start. There is no polling while the camera is off.
 
-[FrameMeter and ProcessSample](../Sources/StarkSolutions/Performance.swift) report the analysis rate, capture-to-app latency and process usage about once per second while visible. The process counters come from getrusage. [CameraCheck](../Sources/StarkSolutions/CameraCheck.swift) keeps bounded timing samples and counts during a ten-second check. Its summary is in memory until the next session. No background timer starts for the diagnostics panel while the camera is off.
+## Recognition paths
 
-## Recognition
+[GestureEngine](../Sources/StarkCore/GestureEngine.swift) holds candidate poses for 100 ms. Missing required joints, invalid positions, out-of-order input and gaps over 240 ms reset the engine. Reset returns a release command for an active drag. The controller also clears pending output on transitions.
 
-[GestureEngine](../Sources/StarkCore/GestureEngine.swift) consumes chronological, monotonic timestamps in seconds. It classifies finger extension, holds a candidate for 100 ms, and emits zero or more typed commands. It rejects missing required joints, malformed positions and input gaps over 240 ms. An open palm at rest has no command. A pose held through a zoom remains a zoom until the finger pattern changes.
+- Pointing locks automatic reach for a gesture or uses the selected hand calibration. A time-based low-pass filter and dead zone reduce jitter. Optional prediction requires consistent movement and is bounded to 12 ms and 1.6% of normalized range. It stops for holds, direction changes and drags.
+- A click needs prior pointing and two contact samples. The default contact gap is at most 0.26 palm lengths and release is above 0.42. The pointer freezes as the finger bends. At 360 ms, or after 100 ms with sufficient movement, the pinch becomes a drag based on palm displacement.
+- Scrolling follows palm displacement. Optional momentum decays only while fresh V poses arrive. Changing pose or losing the hand immediately stops it. Three fingers produce one navigation command per pose.
+- One-hand zoom starts from a closed O with three other fingers extended. Each step requires a gap change of 0.15–0.38 palms, default 0.22. Minimum spacing is 140 ms or 100 ms for larger movements. Non-zoom actions assigned to this continuous gesture are limited to one every 480 ms.
+- [PairZoom](../Sources/StarkCore/Calibration.swift) is opt-in. Two complete pinches at similar heights, separated horizontally, must stay steady for 320 ms. A change in palm separation of at least 0.055 frame widths emits a zoom step at most every 160 ms. It bypasses custom assignments. Dropping out of paired control, adding a second hand during drag or presenting an unexpected pair pauses control.
+- [CalibrationRun](../Sources/StarkCore/Calibration.swift) collects a stable upper-left reach, lower-right reach and pinch. Each requires at least five samples over 600 ms. The result stores two medians and a bounded contact threshold. A bad or interrupted hold cannot overwrite a saved calibration.
+- [PersonalSigns](../Sources/StarkCore/PersonalSigns.swift) classifies static poses by distance to ten rounded, palm-normalized feature means. The laboratory allows a second of preparation and requires 1.2 s with at least ten stable samples. Similar templates and ambiguous matches are rejected. Armed recognition requires 350 ms in a distinct neutral pose, then 550 ms holding a match. A dropout cannot rearm a latched sign. The mode excludes pointer gestures, paired zoom and application remapping.
 
-- Pointing adapts the vertical reach once per gesture. The cursor uses a dead zone and time-based smoothing. The contact target freezes as the finger bends.
-- A click needs prior pointing and at least two samples of contact. Enter contact at a tip distance of at most 0.26 palm lengths and release above 0.42. After 360 ms, or earlier movement past the drag threshold, closing turns into a drag.
-- Scrolling tracks the palm midpoint. A horizontal swipe emits at most one navigation command until a pose change.
-- Zoom requires a deliberate closed OK pose. Each 0.22-palm change triggers one step, with a minimum 140 ms between steps.
+## State, preferences and output
 
-## Activation and output
+[SessionController](../Sources/StarkSolutions/SessionController.swift) starts with camera and control off. [PracticeSession](../Sources/StarkSolutions/PracticeSession.swift) consumes raw commands locally. [LabSession](../Sources/StarkSolutions/LabSession.swift) keeps enrollment drafts in memory. Learning and calibration stop capture when the sample is complete. A user must explicitly save a draft. The settings pages stop capture. Neither the laboratory nor settings can acquire the global control shortcut.
 
-[SessionController](../Sources/StarkSolutions/SessionController.swift) always starts with control disabled. It checks authorization and reserves Control + Option + Escape before arming. A 600 ms guard discards early movement. Pausing clears the gesture state and releases any held button. Stopping invalidates pending asynchronous callbacks, cancels capture and drops the retained preview.
+[ControlSettings](../Sources/StarkSolutions/ControlSettings.swift) keeps preferences in UserDefaults, including manually selected calibration, up to three named signs and the user's chosen per-app profiles. The app does not save frames, individual landmark samples, a list of running apps, display IDs, permissions, control state or command history. Learned templates and hand calibrations can be removed from the laboratory. Profile changes are keyed by the foreground bundle ID. Switching target apps attempts to release any drag, clears gesture candidates and imposes a 400 ms guard. A preset overrides the global layout. Remapping the short pinch away from click disables drag.
 
-A watchdog checks every 100 ms during control or every 500 ms during preview. It checks for stale frames, prolonged tracking loss and revoked permissions. It pauses control after a 300 ms interruption and stops a stalled preview after three seconds. Initial model warmup gets 25 seconds after camera authorization. The camera diagnostic has a separate 60-second ceiling including the permission prompt.
+Activation checks a fresh frame, Accessibility authorization and registration of Control + Option + Escape. A 600 ms guard discards initial movement. The timer checks every 100 ms during control or 500 ms during preview. Control pauses on a 300 ms frame gap, five seconds without a complete hand, 60 seconds without commands or permission loss. A stalled preview stops after three seconds. Warmup gets 25 seconds after authorization. The diagnostic has a 60-second ceiling including permission prompts.
 
-[MacEventDriver](../Sources/StarkSolutions/MacEventDriver.swift) is the only component that posts [Quartz events](https://developer.apple.com/documentation/coregraphics/cgevent). It maps normalized points to the main display, posts wheel deltas in pixels and resolves keyboard shortcuts using the current layout. It prepares a mouse-up before a button-down and attempts to send it on all exit paths. macOS can still reject a release if permission has already been revoked.
+[MacEventDriver](../Sources/StarkSolutions/MacEventDriver.swift) is the only component that posts [Quartz events](https://developer.apple.com/documentation/coregraphics/cgevent). It maps normalized positions to the selected display, posts wheel deltas in pixels and resolves text shortcuts using the current layout. System actions are a closed enum of keyboard chords and auxiliary key events. The destination can ignore the event. The driver constructs a mouse-up before pressing and attempts release on every exit path. Permission loss can block the release. Display reconfiguration pauses control.
+
+[MacIntegration](../Sources/StarkSolutions/MacIntegration.swift) provides an optional floating, click-through panel and the user-operated login preference. Neither grants camera access nor arms control. The login option reads the system service status. It does not create a background daemon.
 
 ## Extending the project
 
-Add a synthetic movement and a near-miss test in `Tests/StarkCoreTests` first. Update the engine, command mapping, gesture guide, both READMEs and the manual check. Check the [UI conventions](design.md) and [resource measurements](performance.md). Exercise pause, loss and reset transitions. Preserve the preview-only boundary. The app has no third-party runtime dependencies.
+Add an intended synthetic sequence and a near miss before editing the engine. Exercise loss, pause, remapping, application switches and reset. Keep every new command behind the same explicit activation boundary. Update the [lab instructions](laboratory.md), both READMEs and the [manual checks](verification.md). See [interface conventions](design.md), [resource measurements](performance.md) and the [contribution guide](../CONTRIBUTING.md).

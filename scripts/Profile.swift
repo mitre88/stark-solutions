@@ -81,11 +81,14 @@ struct OfflineProfile {
         guard !durations.isEmpty else { throw Failure(reason: "No samples delivered") }
         durations.sort()
         let p95 = durations[Int(ceil(Double(durations.count) * 0.95)) - 1]
-        let result: [String: Any] = [
+        var result: [String: Any] = [
             "mode": mode, "round": round, "seconds": elapsed, "analyses": durations.count, "previews": draws,
             "cpuSeconds": endUsage.cpuSeconds - startUsage.cpuSeconds, "peakMiB": endUsage.peakMiB,
             "medianMS": durations[(durations.count - 1) / 2], "p95MS": p95
         ]
+        if let power = endUsage.milliwatts(since: startUsage) {
+            result["processMW"] = power
+        }
         print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: .sortedKeys), as: UTF8.self))
     }
 }

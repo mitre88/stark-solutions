@@ -18,12 +18,23 @@ public struct GestureEngine {
     private var lastZoom = 0.0
     private var didSwipe = false
 
-    public init() {}
+    private let options: MotionOptions
+    private var lastTarget: CGPoint?
+    private var velocity = CGPoint.zero
+    private var momentum = CGPoint.zero
+    private var touch: Double { options.calibration?.contact ?? 0.26 }
+    private var releaseGap: Double { max(0.42, touch + 0.14) }
+    private var horizontalSpan: Double {
+        guard let c = options.calibration else { return 0.62 }
+        return c.far.x - c.near.x
+    }
+
+    public init(options: MotionOptions = MotionOptions()) { self.options = options }
 
     /// Execute any returned mouse-up before disabling output or stopping capture.
     public mutating func reset() -> [Command] {
         let release = gesture == .dragging
-        self = GestureEngine()
+        self = GestureEngine(options: options)
         return release ? [.dragEnd] : []
     }
 
@@ -39,7 +50,7 @@ public struct GestureEngine {
 
         // A fist or a hand that entered the frame already pinched must never click.
         if gesture == .pointing && time - lastPoint > 0.30 { return reset() }
-        if gesture == .pointing && hand.shape == .pointing && hand.gap <= 0.26 {
+        if gesture == .pointing && hand.shape == .pointing && hand.gap <= touch {
             gesture = .pinching
             since = time
             anchor = hand.center
@@ -48,10 +59,13 @@ public struct GestureEngine {
             return []
         }
 
-        let next = hand.intent(continuing: gesture)
+        let next = hand.intent(continuing: gesture, contact: touch)
         if candidate != next {
             candidate = next
             gesture = .idle
+            momentum = .zero
+            velocity = .zero
+            lastTarget = nil
             since = time
         }
         guard next != .idle, time - since >= 0.10 else { return [] }
@@ -65,9 +79,14 @@ public struct GestureEngine {
             if gesture == .pointing {
                 // Leave space for the wrist even at the bottom of the display.
                 // Lock the mapping until the user lifts and points again.
-                verticalSpan = min(0.66, max(0.34, 0.82 - 2 * hand.palm))
+                if let c = options.calibration {
+                    verticalSpan = c.far.y - c.near.y
+                } else {
+                    verticalSpan = min(0.66, max(0.34, 0.82 - 2 * hand.palm))
+                }
                 lastPoint = time
                 cursor = screenPoint(hand.index)
+                lastTarget = cursor
                 return [.move(cursor)]
             }
             return []
@@ -82,11 +101,25 @@ public struct GestureEngine {
         case .scrolling:
             let dx = hand.center.x - anchor.x
             let dy = hand.center.y - anchor.y
-            let x = abs(dx) > 0.005 ? Int(dx * 1_900) : 0
-            let y = abs(dy) > 0.006 ? Int(-dy * 1_400) : 0
-            guard x != 0 || y != 0 else { return [] }
+            let x = abs(dx) > 0.005 ? Int(dx * 1_900 * options.scrollSpeed) : 0
+            let y = abs(dy) > 0.006 ? Int(-dy * 1_400 * options.scrollSpeed) : 0
+            if x == 0 && y == 0 {
+                // Coast only with a fresh, valid V pose. No background timers
+                // can continue scrolling after the user relaxes their hand.
+                guard options.inertia, dt < 0.14 else { momentum = .zero; return [] }
+                let decay = exp(-dt * 13)
+                momentum = CGPoint(x: momentum.x * decay, y: momentum.y * decay)
+                let mx = Int(momentum.x * dt), my = Int(momentum.y * dt)
+                return mx == 0 && my == 0 ? [] : [.scroll(dx: mx, dy: my)]
+            }
             if x != 0 { anchor.x = hand.center.x }
             if y != 0 { anchor.y = hand.center.y }
+            if options.inertia {
+                func speed(_ value: Int) -> Double {
+                    min(650, max(-650, Double(value) / max(0.02, dt) * 0.46))
+                }
+                momentum = CGPoint(x: speed(x), y: speed(y))
+            }
             return [.scroll(dx: min(110, max(-110, x)), dy: min(110, max(-110, y)))]
         case .swiping:
             guard !didSwipe else { return [] }
@@ -102,7 +135,8 @@ public struct GestureEngine {
             return [dx > 0 ? .back : .forward]
         case .zooming:
             let delta = hand.gap - zoomReference
-            guard abs(delta) >= 0.22, time - lastZoom >= 0.14 else { return [] }
+            let interval = abs(delta) > options.zoomStep * 2 ? 0.10 : 0.14
+            guard abs(delta) >= options.zoomStep, time - lastZoom >= interval else { return [] }
             lastZoom = time
             zoomReference = hand.gap
             return [delta > 0 ? .zoomIn : .zoomOut]
@@ -114,7 +148,7 @@ public struct GestureEngine {
     private mutating func continuePinch(_ hand: Sample, _ time: TimeInterval, _ dt: TimeInterval) -> [Command] {
         guard hand.shape == .pointing else { return reset() }
         let duration = time - since
-        if hand.gap > 0.42 {
+        if hand.gap > releaseGap {
             let click = gesture == .pinching && pinchConfirmed && duration < 0.36
             let release = reset()
             return click ? [.click] : release
@@ -131,12 +165,13 @@ public struct GestureEngine {
             commands.append(.dragStart)
         }
         // Move relative to the place we actually pressed, not the bent fingertip.
-        let target = CGPoint(x: dragOrigin.x + dx / 0.62, y: dragOrigin.y + dy / verticalSpan)
+        let target = CGPoint(x: dragOrigin.x + dx / horizontalSpan, y: dragOrigin.y + dy / verticalSpan)
         return commands + follow(target, dt, dragging: true)
     }
 
     private func screenPoint(_ index: CGPoint) -> CGPoint {
-        bounded(CGPoint(x: (index.x - 0.19) / 0.62, y: (index.y - 0.12) / verticalSpan))
+        let origin = options.calibration?.near ?? CGPoint(x: 0.19, y: 0.12)
+        return bounded(CGPoint(x: (index.x - origin.x) / horizontalSpan, y: (index.y - origin.y) / verticalSpan))
     }
 
     private func bounded(_ p: CGPoint) -> CGPoint {
@@ -144,11 +179,24 @@ public struct GestureEngine {
     }
 
     private mutating func follow(_ target: CGPoint, _ dt: TimeInterval, dragging: Bool) -> [Command] {
-        let delta = CGPoint(x: target.x - cursor.x, y: target.y - cursor.y)
+        var proposed = bounded(target)
+        defer { lastTarget = bounded(target) }
+        if options.prediction, !dragging, let last = lastTarget, (0.012...0.10).contains(dt) {
+            let vx = (target.x - last.x) / dt, vy = (target.y - last.y) / dt
+            let speed = hypot(vx, vy)
+            // Project only consistent movement by up to 12 ms and 1.6% of
+            // screen extent. Reverse motion, a hold or a pinch ends the lead.
+            if (0.12...3.0).contains(speed), vx * velocity.x + vy * velocity.y > 0 {
+                let lead = min(0.012, 0.016 / speed)
+                proposed = bounded(CGPoint(x: target.x + vx * lead, y: target.y + vy * lead))
+            }
+            velocity = CGPoint(x: vx, y: vy)
+        } else { velocity = .zero }
+        let delta = CGPoint(x: proposed.x - cursor.x, y: proposed.y - cursor.y)
         let distance = hypot(delta.x, delta.y)
-        guard distance > 0.004 else { return [] }
+        guard distance > 0.0015 + options.smoothing * 0.005 else { return [] }
         // A time-based low pass follows large moves faster than small corrections.
-        let alpha = 1 - exp(-dt * min(45, 9 + 250 * distance))
+        let alpha = 1 - exp(-dt * min(45, 9 + 250 * distance) * (1.5 - options.smoothing))
         cursor = bounded(CGPoint(x: cursor.x + delta.x * alpha, y: cursor.y + delta.y * alpha))
         return [dragging ? .drag(cursor) : .move(cursor)]
     }
@@ -159,7 +207,7 @@ public extension HandPose {
     var isTrackable: Bool { Sample(self) != nil }
 }
 
-private struct Sample {
+struct Sample {
     let aspect: Double
     let palm: Double
     let gap: Double
@@ -205,10 +253,10 @@ private struct Sample {
         }
     }
 
-    func intent(continuing current: Gesture) -> Gesture {
+    func intent(continuing current: Gesture, contact: Double) -> Gesture {
         switch shape {
         case .pointing where current != .pointing && (!indexExtended || gap <= 0.48): return .idle
-        case .zooming where current != .zooming && gap > 0.26: return .idle
+        case .zooming where current != .zooming && gap > contact: return .idle
         default: return shape
         }
     }

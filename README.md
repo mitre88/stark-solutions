@@ -2,11 +2,11 @@
 
 [![macOS](https://github.com/mitre88/stark-solutions/actions/workflows/macos.yml/badge.svg)](https://github.com/mitre88/stark-solutions/actions/workflows/macos.yml) · [English guide](docs/README.en.md) · [Contribuir](CONTRIBUTING.md) · [Licencia MIT](LICENSE)
 
-Controla la Mac con una mano frente a la cámara integrada de tu MacBook. Apunta para mover el cursor, haz una pinza para arrastrar o separa los dedos para ampliar una página. Puedes practicar todos los gestos en la vista previa antes de dar permiso para controlar otras apps.
+Controla la Mac con gestos frente a la cámara integrada de tu MacBook. Apunta para mover el cursor, haz una pinza para arrastrar o separa los dedos para ampliar una página. Puedes practicar todos los gestos en la vista previa antes de dar permiso para controlar otras apps.
 
 ![Ventana de Stark Solutions con la guía de zoom y la cámara apagada](docs/studio.png)
 
-**Versión experimental 0.2.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
+**Versión experimental 0.3.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
 
 ## Instalar desde el código
 
@@ -35,18 +35,41 @@ Si guardas el repositorio en iCloud, elige una carpeta local para la app. Ejecut
 
 | Acción | Cómo hacerla |
 | --- | --- |
-| Mover el puntero | Extiende solo el índice, separa el pulgar y mueve la mano. El área central de la cámara corresponde a la pantalla principal. |
+| Mover el puntero | Extiende solo el índice, separa el pulgar y mueve la mano. El área central de la cámara corresponde a la pantalla de destino. Puedes ajustar ese alcance en el laboratorio. |
 | Clic | Primero apunta. Junta el pulgar y el índice por un instante y suelta antes de 0,36 s. Mantén la palma quieta. |
 | Arrastrar | Apunta y mantén la misma pinza medio segundo. Mueve la palma y abre la pinza para soltar. |
 | Desplazar | Forma una V con índice y medio. Mueve la mano vertical u horizontalmente. |
 | Zoom | Forma una O con índice y pulgar, con los otros tres dedos extendidos. Espera un instante. Abre la pinza para ampliar y ciérrala para reducir. |
 | Volver o avanzar | Extiende índice, medio y anular. Tras una pausa breve, desliza a la derecha para volver o a la izquierda para avanzar. Cambia de postura antes de repetir. |
 
-El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. La compatibilidad depende de la app y de la distribución del teclado. El proyecto cubre una parte de los gestos del trackpad. Aún no incluye magnificación multitáctil continua, cambio de escritorio ni control de varias pantallas.
+El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. La compatibilidad depende de la app y de la distribución del teclado. La frecuencia del zoom responde al recorrido de los dedos. Algunas apps solo admiten la ampliación continua del trackpad y pueden ignorar estos atajos.
+
+## Laboratorio
+
+Abre **Laboratorio → Práctica**. Intenta tocar el círculo, hacer clic, llevar la ficha a la meta, desplazar la escala, ampliar y cambiar de página. Los gestos actúan dentro del ejercicio. No hace falta dar permiso de Accesibilidad. También puedes recorrerlo con el trackpad y la cámara apagada.
+
+![Primer ejercicio del laboratorio con la cámara apagada](docs/practice.png)
+
+- **Calibrar la mano** ajusta el alcance y la pinza en tres pasos. Puedes guardar un ajuste para cada mano, seleccionarlo manualmente y restablecerlo.
+- **Mis señales** aprende hasta tres posturas estáticas. Prueba cada una antes de elegir este modo en la guía. Alterna cada señal con una postura de descanso.
+- **Zoom a dos manos** es opcional. Actívalo en **Ajustes → Movimiento**. Haz una pinza estable con cada mano durante un instante. Sepáralas para ampliar y acércalas para reducir. Al salir del gesto se pausa el control.
+
+[Guía de calibración, señales y ejercicios](docs/laboratory.md)
+
+## Personalizar la Mac
+
+| Panel de Ajustes | Opciones |
+| --- | --- |
+| General | Apariencia clara, oscura o translúcida. Pantalla de destino, indicador flotante e inicio de sesión opcional. |
+| Movimiento | Mano, suavizado, predicción, velocidad, inercia al mantener la V, recorrido del zoom y uso de dos manos. |
+| Acciones | Asigna la pinza breve, los dos deslizamientos y las dos direcciones del zoom de una mano. Incluye navegación, diapositivas, escritorios, Mission Control, cambio de app, reproducción, volumen y brillo. |
+| Por aplicación | Selecciona una app abierta y guarda uno de los cuatro perfiles. Cuando otra app está activa, se aplica su perfil o se vuelve a las acciones generales. |
+
+Las teclas de brillo, reproducción y volumen dependen del equipo y del reproductor. Los escritorios y Mission Control requieren los atajos correspondientes de macOS. Las diapositivas usan flechas de dirección. Abre la presentación antes de activar el control. Al cambiar de app, Stark Solutions intenta soltar cualquier arrastre y descarta la pinza pendiente. Al cambiar la disposición de pantallas, pausa el control.
 
 ## Rendimiento y segundo plano
 
-Abre **Rendimiento** en la barra izquierda o pulsa **⌘,**. El panel muestra fotogramas analizados por segundo, latencia mediana, uso de CPU y pico de memoria de la app. Elige un perfil según la tarea.
+Abre **Rendimiento** en la barra izquierda o pulsa **⌘,**. El panel muestra fotogramas analizados por segundo, latencia mediana, uso de CPU, potencia media del proceso cuando macOS ofrece el contador y pico de memoria. Elige un perfil según la tarea.
 
 | Perfil | Con la mano a la vista | Control con ventana oculta | Cuándo usarlo |
 | --- | ---: | ---: | --- |
@@ -66,7 +89,8 @@ Son límites de análisis. El rendimiento real depende de la Mac y de su carga. 
 
 - La captura utiliza la cámara integrada. No cambia automáticamente a un iPhone, cámara virtual o dispositivo externo. No solicita micrófono.
 - El video y los puntos se procesan en memoria. La app no graba, transmite ni guarda imágenes, y no incluye telemetría.
-- Si desaparece la mano, se cancela el gesto y se intenta soltar cualquier arrastre. Ante dos manos, pérdida de permisos, retraso de video o cinco segundos sin mano, se desactiva el control. El inicio y la reactivación requieren intervención explícita.
+- Si desaparece la mano, se cancela el gesto y se intenta soltar cualquier arrastre. El control se pausa ante dos manos fuera del modo de zoom permitido, pérdida de permisos, retraso de video, cinco segundos sin mano o un minuto sin acciones. El inicio y la reactivación requieren intervención explícita.
+- Solo se guardan las preferencias, los perfiles elegidos y, si pulsas Guardar, el alcance calibrado y los descriptores numéricos de tus señales. Cada señal incluye un nombre y una acción. La app no conserva fotogramas, el esqueleto de la mano ni un historial de tus aplicaciones. Puedes borrar las señales y restablecer cada calibración en el laboratorio.
 - Para probar el hardware sin enviar eventos, pulsa **Probar 10 s**. Muestra una mano y apunta. La cámara se apaga al terminar y **Rendimiento** conserva el resumen en memoria hasta la próxima sesión. [Diagnóstico y pruebas](docs/verification.md).
 
 ## Participar

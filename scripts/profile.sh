@@ -22,19 +22,26 @@ if git cat-file -e "$original^{commit}" 2>/dev/null; then
     git show "$original:Sources/StarkSolutions/CameraPipeline.swift" > "$work/Original.swift"
     swiftc "${common[@]}" -D ORIGINAL "$work/Original.swift" -o "$work/original"
 else
-    echo 'Original commit unavailable. Profiling this version only.' >&2
+    echo 'Original commit unavailable. Skipping the 0.1 analyzer.' >&2
+fi
+previous=f8090ca4da90a75d6cd4b6aaa3d3eff08d0bfe01
+if git cat-file -e "$previous^{commit}" 2>/dev/null; then
+    git show "$previous:Sources/StarkSolutions/CameraPipeline.swift" > "$work/Previous.swift"
+    swiftc "${common[@]}" "$work/Previous.swift" -o "$work/previous"
+else
+    echo 'Previous commit unavailable. Skipping the 0.2 analyzer.' >&2
 fi
 for ((round=1; round<=rounds; round++)); do
     # Reverse alternating rounds to reduce ordering bias from other work on the Mac.
     if ((round % 2)); then
-        cases=(original balanced hidden idle saver responsive)
+        cases=(original previous balanced hidden idle saver responsive)
     else
-        cases=(responsive saver idle hidden balanced original)
+        cases=(responsive saver idle hidden balanced previous original)
     fi
     for scenario in "${cases[@]}"; do
-        if [[ "$scenario" == original ]]; then
-            [[ -x "$work/original" ]] || continue
-            "$work/original" original "$seconds" "$round"
+        if [[ "$scenario" == original || "$scenario" == previous ]]; then
+            [[ -x "$work/$scenario" ]] || continue
+            "$work/$scenario" "$scenario" "$seconds" "$round"
         else
             "$work/current" "$scenario" "$seconds" "$round"
         fi

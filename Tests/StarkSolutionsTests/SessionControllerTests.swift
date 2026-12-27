@@ -193,6 +193,36 @@ final class SessionControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testWatchdogRecoversMissedWindowNotificationsWithoutRestarting() async {
+        let session = preview(TestOutput())
+        var visible: WindowVisibility = .hidden
+        var reads = 0
+        session.readVisibility = { reads += 1; return visible }
+        session.check(at: 0.52)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.viewfinder.frame)
+        XCTAssertEqual(session.plan, .off)
+        visible = .front
+        session.check(at: 1.02)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(session.mode, .off)
+
+        let control = startControl(TestOutput())
+        control.readVisibility = { .hidden }
+        control.check(at: 0.93)
+        XCTAssertTrue(control.controlling)
+        XCTAssertEqual(control.plan.previewFPS, 0)
+        control.readVisibility = { .behind }
+        control.check(at: 1.03)
+        XCTAssertTrue(control.controlling)
+        XCTAssertEqual(control.plan.previewFPS, 12)
+        control.setHiddenControl(false)
+        control.readVisibility = { .hidden }
+        control.check(at: 1.13)
+        XCTAssertEqual(control.mode, .off)
+    }
+
+    @MainActor
     func testCoveringPreviewStopsCaptureAndNeverRestartsByItself() async {
         let session = preview(TestOutput())
         session.setVisibility(.behind)
@@ -374,5 +404,283 @@ final class SessionControllerTests: XCTestCase {
                 session.stop()
             }
         }
+    }
+}
+
+extension SessionControllerTests {
+    private func hand(_ dx: Double = 0, _ dy: Double = 0, pinch: Bool = false) throws -> HandPose {
+        let sample = try XCTUnwrap(frame(1, pinch: pinch).pose)
+        return HandPose(points: sample.points.mapValues { CGPoint(x: $0.x + dx, y: $0.y + dy) })
+    }
+
+    @MainActor
+    func testPracticeCannotArmOrAccessTheDesktop() async throws {
+        let output = TestOutput()
+        let session = startControl(output)
+        let count = output.commands.count
+        session.navigate(.practice)
+        XCTAssertEqual(session.mode, .preview)
+        XCTAssertNil(output.stop)
+        output.isAuthorized = false
+        session.toggleControl(now: 0.92)
+        XCTAssertEqual(output.requests, 0)
+        let target = PracticeSession.target
+        let dx = 0.19 + target.x * 0.62 - 0.5
+        let dy = 0.12 + target.y * 0.52 - 0.30
+        for i in 0...25 {
+            let time = 1 + Double(i) / 24
+            let pose = try hand(dx, dy, pinch: (10...15).contains(i))
+            session.receive(CameraFrame(image: image, pose: pose, multipleHands: false, timestamp: time), now: time)
+        }
+        XCTAssertEqual(session.practice.stage, .drag)
+        XCTAssertEqual(output.commands.count, count)
+        XCTAssertNil(output.stop)
+        session.navigate(.general)
+        XCTAssertEqual(session.mode, .off)
+    }
+
+    @MainActor
+    func testSixPracticeTargetsAndCancellation() async {
+        let p = PracticeSession()
+        p.accept(.click)
+        XCTAssertEqual(p.stage, .aim)
+        p.accept(.move(PracticeSession.target))
+        p.accept(.click)
+        p.accept(.dragStart)
+        p.accept(.drag(PracticeSession.goal))
+        p.cancelDrag()
+        p.accept(.dragEnd)
+        XCTAssertEqual(p.stage, .drag)
+        p.accept(.move(PracticeSession.target))
+        p.accept(.dragStart)
+        p.accept(.drag(PracticeSession.goal))
+        p.accept(.dragEnd)
+        XCTAssertEqual(p.stage, .scroll)
+        p.accept(.scroll(dx: 0, dy: 100))
+        p.accept(.scroll(dx: 0, dy: 100))
+        XCTAssertEqual(p.stage, .zoom)
+        p.accept(.zoomIn)
+        p.accept(.zoomIn)
+        XCTAssertEqual(p.stage, .swipe)
+        p.accept(.back)
+        XCTAssertEqual(p.stage, .complete)
+        p.reset()
+        XCTAssertEqual(p.stage, .aim)
+    }
+
+    @MainActor
+    func testCustomCalibrationIsExplicitPerHandAndRestorable() async throws {
+        let name = "Lab.Tests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let output = TestOutput()
+        let session = SessionController(driver: output, shortcut: output, preferences: defaults)
+        session.navigate(.calibration)
+        session.startPreview(at: 0)
+        session.beginLab(.calibrating)
+        let phases = [try hand(-0.18, -0.05), try hand(0.18, 0.22), try hand(pinch: true)]
+        for i in 0..<54 {
+            let t = Double(i + 1) / 24
+            session.receive(CameraFrame(image: image, pose: phases[i / 18], multipleHands: false, timestamp: t), now: t)
+        }
+        XCTAssertNil(session.controls.calibration)
+        let result = try XCTUnwrap(session.lab.calibration)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.viewfinder.frame)
+        session.saveCalibration()
+        session.edit { $0.hand = .left }
+        XCTAssertNil(session.controls.calibration)
+        let newer = SessionController(driver: output, shortcut: output, preferences: defaults)
+        XCTAssertEqual(newer.controls.right, result)
+        XCTAssertEqual(newer.controls.hand, .left)
+        XCTAssertFalse(newer.controlling)
+        XCTAssertTrue(output.commands.isEmpty)
+    }
+
+    @MainActor
+    func testSignEnrollmentAndTestingNeverPostAndControlRequiresNeutral() async throws {
+        let output = TestOutput()
+        let session = preview(output)
+        session.navigate(.signs)
+        XCTAssertEqual(session.mode, .off)
+        session.startPreview(at: 0.11)
+        session.beginLab(.learning)
+        func deliver(_ offset: Int, _ count: Int, _ pinch: Bool) {
+            for i in offset..<(offset + count) {
+                let t = 0.15 + Double(i) / 24
+                session.receive(frame(t, pinch: pinch), now: t + 0.012)
+            }
+        }
+        deliver(0, 60, true)
+        XCTAssertNotNil(session.lab.draft)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.viewfinder.frame)
+        XCTAssertTrue(session.controls.signs.isEmpty)
+        session.saveSign("Mi señal", action: .system(.playPause))
+        XCTAssertEqual(session.controls.signs.count, 1)
+        session.startPreview(at: 2.62)
+        session.beginLab(.testing)
+        deliver(60, 20, true)
+        XCTAssertNotNil(session.lab.match)
+        session.toggleControl(now: 3.5)
+        XCTAssertTrue(output.commands.isEmpty)
+        XCTAssertFalse(session.controlling)
+        session.navigate(.guide)
+        XCTAssertEqual(session.mode, .off)
+        session.useSigns(true)
+        session.startPreview(at: 3.42)
+        session.receive(frame(3.47, pinch: true), now: 3.48)
+        session.toggleControl(now: 3.5)
+        XCTAssertTrue(session.controlling)
+        deliver(80, 44, true)
+        XCTAssertTrue(output.commands.isEmpty)
+        deliver(124, 15, false)
+        deliver(139, 39, true)
+        XCTAssertEqual(output.commands, [.system(.playPause)])
+        session.stop()
+        XCTAssertFalse(session.signMode)
+        XCTAssertNil(session.lab.draft)
+    }
+
+    @MainActor
+    func testPairZoomIsExplicitAndCannotBecomeAOneHandedClick() async throws {
+        let output = TestOutput()
+        let session = preview(output)
+        session.edit { $0.pairZoom = true; $0.layout = LayoutPreset.media.layout }
+        session.toggleControl(now: 0.12)
+        for i in 0...32 {
+            let time = 0.15 + Double(i) / 24
+            let half = i >= 26 ? 0.23 : 0.16
+            let pair = [try hand(-half, pinch: true), try hand(half, pinch: true)]
+            session.receive(CameraFrame(image: image, pose: nil, multipleHands: true,
+                                        timestamp: time, pair: pair), now: time)
+        }
+        XCTAssertTrue(session.controlling)
+        XCTAssertEqual(output.commands, [.zoomIn])
+        session.receive(frame(1.54, pinch: true), now: 1.55)
+        XCTAssertFalse(session.controlling)
+        XCTAssertEqual(output.commands, [.zoomIn])
+    }
+
+    @MainActor
+    func testAppSwitchDropsPendingClickAndSelectsProfile() async {
+        let output = TestOutput()
+        let session = preview(output)
+        session.edit { $0.apps["org.example.deck"] = AppProfile(name: "Slides", preset: .presentation) }
+        session.toggleControl(now: 0.12)
+        for i in 0..<25 {
+            let t = 0.15 + Double(i) / 24
+            session.receive(frame(t, pinch: i >= 20), now: t)
+        }
+        session.changeTarget("org.example.deck", at: 1.16)
+        XCTAssertEqual(session.activeProfile?.preset, .presentation)
+        for i in 0..<26 {
+            let t = 1.20 + Double(i) / 24
+            session.receive(frame(t, pinch: (16...20).contains(i)), now: t)
+        }
+        XCTAssertFalse(output.commands.contains(.click))
+        XCTAssertEqual(output.commands.filter { $0 == .system(.nextSlide) }.count, 1)
+        session.changeTarget(nil, at: 2.30)
+        XCTAssertNil(session.activeProfile)
+    }
+
+    @MainActor
+    func testRemappingThePinchPreventsLongPressAndDragOutput() async {
+        for action: MappedAction in [.disabled, .system(.nextSlide)] {
+            let output = TestOutput()
+            let session = preview(output)
+            session.edit { $0.layout.tap = action }
+            session.toggleControl(now: 0.12)
+            for i in 0..<54 {
+                let time = 0.15 + Double(i) / 24
+                session.receive(frame(time, pinch: (21...41).contains(i)), now: time + 0.01)
+            }
+            XCTAssertTrue(session.controlling)
+            XCTAssertFalse(output.holding)
+            XCTAssertTrue(output.commands.allSatisfy {
+                if case .move = $0 { return true }
+                return false
+            })
+            XCTAssertFalse(output.commands.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testPairDuringDragReleasesAndCannotRunInTheLab() async throws {
+        let output = TestOutput()
+        let session = preview(output)
+        session.edit { $0.pairZoom = true }
+        session.toggleControl(now: 0.12)
+        for i in 0...33 {
+            let time = 0.15 + Double(i) / 24
+            session.receive(frame(time, pinch: i >= 20), now: time)
+        }
+        XCTAssertTrue(output.holding)
+        let pair = [try hand(-0.16, pinch: true), try hand(0.16, pinch: true)]
+        session.receive(CameraFrame(image: image, pose: nil, multipleHands: true, timestamp: 1.58, pair: pair), now: 1.59)
+        XCTAssertEqual(session.mode, .preview)
+        XCTAssertEqual(output.commands.last, .dragEnd)
+        XCTAssertFalse(output.holding)
+        let previous = output.commands
+        session.navigate(.practice)
+        session.toggleControl(now: 1.60)
+        for i in 0...22 {
+            let time = 1.64 + Double(i) / 24
+            let half = i < 16 ? 0.16 : 0.22
+            let samples = [try hand(-half, pinch: true), try hand(half, pinch: true)]
+            session.receive(CameraFrame(image: image, pose: nil, multipleHands: true, timestamp: time, pair: samples), now: time)
+        }
+        XCTAssertEqual(session.gesture, .zooming)
+        XCTAssertEqual(output.commands, previous)
+        XCTAssertNil(output.stop)
+    }
+
+    @MainActor
+    func testLearningTimeoutDiscardsSamplesAndStopsPreview() async {
+        let output = TestOutput()
+        let session = SessionController(driver: output, shortcut: output)
+        session.navigate(.signs)
+        session.startPreview(at: 0)
+        session.beginLab(.learning)
+        for i in 1...470 {
+            let t = Double(i) / 10
+            session.receive(frame(t, empty: true), now: t)
+            session.check(at: t)
+        }
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertEqual(session.lab.activity, .idle)
+        XCTAssertNil(session.viewfinder.frame)
+        XCTAssertNil(session.lab.draft)
+        XCTAssertNotNil(session.lab.message)
+        XCTAssertTrue(session.controls.signs.isEmpty)
+        XCTAssertTrue(output.commands.isEmpty)
+    }
+
+    @MainActor
+    func testDisconnectAndInactivityDisarmAndHideTheBadge() async {
+        let output = TestOutput()
+        let session = preview(output)
+        var titles = [String?]()
+        session.badge = { title, _ in titles.append(title) }
+        session.edit { $0.showBadge = true }
+        session.selectDisplay(37)
+        session.toggleControl(now: 0.11)
+        for i in 0...25 {
+            let t = 0.15 + Double(i) / 24
+            session.receive(frame(t), now: t)
+        }
+        XCTAssertTrue(titles.contains { $0 != nil })
+        session.screensChanged([1])
+        XCTAssertNil(session.selectedDisplay)
+        XCTAssertFalse(session.controlling)
+        XCTAssertTrue(titles.last! == nil)
+        session.toggleControl(now: 1.22)
+        for i in 0...620 {
+            let t = 1.25 + Double(i) / 10
+            session.receive(frame(t), now: t)
+            session.check(at: t)
+        }
+        XCTAssertFalse(session.controlling)
+        XCTAssertEqual(session.mode, .preview)
     }
 }

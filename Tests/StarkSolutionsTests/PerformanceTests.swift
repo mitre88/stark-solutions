@@ -100,3 +100,49 @@ final class PerformanceTests: XCTestCase {
                        FrameMetrics(framesPerSecond: 20, previewsPerSecond: 10, latencyMS: 12, p95MS: 12))
     }
 }
+
+extension PerformanceTests {
+    func testGuideExplainsCustomBindingsAndDisabledDrag() {
+        let media = LayoutPreset.media.layout
+        XCTAssertEqual(Guide.click.title(for: media), media.tap.title)
+        XCTAssertEqual(Guide.drag.title(for: media), "Arrastre desactivado")
+        XCTAssertTrue(Guide.swipe.steps(for: media)[1].text.contains(media.left.title))
+        XCTAssertTrue(Guide.zoom.steps(for: media)[1].text.contains(media.open.title))
+        XCTAssertTrue(Guide.zoom.steps(for: media)[2].text.contains(media.close.title))
+        XCTAssertEqual(Guide.pairSteps.count, 3)
+        for preset in LayoutPreset.allCases {
+            for guide in Guide.allCases { XCTAssertEqual(guide.steps(for: preset.layout).count, 3) }
+        }
+    }
+
+    func testAveragePowerUsesTheProcessEnergyDeltaOnlyWhenAvailable() {
+        let a = ProcessSample(time: 1, cpuSeconds: 4, peakMiB: 70, energyNJ: 1_000_000)
+        let b = ProcessSample(time: 3, cpuSeconds: 5, peakMiB: 73, energyNJ: 441_000_000)
+        let missing = ProcessSample(time: 4, cpuSeconds: 6, peakMiB: 78)
+        let reset = ProcessSample(time: 4, cpuSeconds: 6, peakMiB: 78, energyNJ: 20)
+        XCTAssertEqual(b.milliwatts(since: a), 220)
+        XCTAssertNil(b.milliwatts(since: b))
+        XCTAssertNil(missing.milliwatts(since: a))
+        XCTAssertNil(reset.milliwatts(since: b))
+    }
+
+    func testLayoutTranslationAndInvalidPreferencesAreSafe() throws {
+        let name = "ControlSettings." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(Data("broken".utf8), forKey: "controls.v3")
+        XCTAssertEqual(ControlSettings.load(defaults), ControlSettings())
+        var settings = ControlSettings()
+        settings.layout.tap = .disabled
+        settings.apps["org.example.music"] = AppProfile(name: "Audio", preset: .media)
+        settings.speed = 400
+        settings.appearance = .dark
+        settings.save(defaults)
+        let saved = ControlSettings.load(defaults)
+        XCTAssertEqual(saved.appearance, .dark)
+        XCTAssertEqual(saved.speed, 2)
+        XCTAssertNil(saved.actions(for: nil).translate(.click))
+        XCTAssertEqual(saved.actions(for: "org.example.music").translate(.zoomIn), .system(.volumeUp))
+        XCTAssertEqual(saved.actions(for: "unknown").translate(.zoomIn), .zoomIn)
+    }
+}

@@ -18,9 +18,11 @@ open 'dist/Stark Solutions.app'
 
 The tests should run without a camera or Accessibility permission. For a manual check, use a MacBook with its built-in camera. Review any unfamiliar code before running it or granting permissions.
 
+For changes to the practice board, also run `./scripts/test-practice.sh` from a logged-in macOS desktop. It briefly opens an isolated window and sends local AppKit events to its real SwiftUI controls. It checks all six exercises, a missed drop and retry, and the camera-off state. The test double rejects permission requests, global shortcuts and system input. This check is separate from the headless unit tests.
+
 ## Reproduce a gesture safely
 
-Start the camera in preview mode. Leave system control off. Hold up one open hand, extend only the index finger, then remove the hand. Describe the displayed gesture at each step and whether the pointer stayed still. Repeat three times and report how often the problem occurred.
+Start with **Laboratorio → Práctica**. Its six targets accept trackpad input with the camera off and local gestures with the camera on. See the [exercise guide](docs/laboratory.md). For recognition issues, leave system control off. Hold up one open hand, extend only the index finger, then remove the hand. Describe the displayed gesture at each step and whether the system pointer stayed still. Repeat three times and report how often the problem occurred.
 
 For a specific bug, replace the middle step with the shortest movement that reproduces it. Include the commit, macOS version, lighting, hand orientation and approximate timing. Keep reports text-only. Never attach real camera frames, photos or videos of people, recordings of your desktop, serial numbers or unredacted logs.
 
@@ -30,8 +32,9 @@ If an issue occurs only during system control, describe what already happened. D
 
 - For a recognition change, add a synthetic sequence of `HandPose` values with explicit timestamps to `Tests/StarkCoreTests`. Assert both the intended command and a nearby pose that must stay idle.
 - For a change to camera handling or event output, use generated buffers or test doubles in `Tests/StarkSolutionsTests`. Automated tests must never open a live camera, request permissions, move the real pointer or send keystrokes.
-- Check transitions such as losing the hand mid-drag, pausing control and restarting preview. Preserve local processing and explicit user activation.
-- For a performance change, run `./scripts/profile.sh 8 4` from a full clone. Report the hardware, scenario, analysis rate and CPU range. Follow the [measurement guide](docs/performance.md) and keep power or battery claims separate from process CPU measurements.
+- Check losing a hand mid-drag, changing the foreground app, switching screens and restarting preview. Any laboratory or learning path must remain isolated from the system event sink. Cover ambiguous two-hand poses, timing gaps and cancellation where relevant.
+- Keep sign training local. Use synthetic coordinates in tests. Never commit real templates, saved preferences, app identifiers from your own desktop, camera samples or learned feature vectors.
+- For a performance change, run `./scripts/profile.sh 6 4` from a full clone. Report hardware, scenario, analysis rate, CPU range, available process power and workload conditions. Follow the [measurement guide](docs/performance.md). Keep battery claims separate from process counters.
 - For changes to the interface, check the [visual and accessibility guidelines](docs/design.md). Include camera-off views at the smallest and default window sizes, with no personal data.
 
 ## Send a pull request

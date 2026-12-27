@@ -176,3 +176,113 @@ final class GestureEngineTests: XCTestCase {
         }
     }
 }
+
+extension GestureEngineTests {
+    func testCalibrationRequiresSeparatedStableHoldsAndMapsBothExtremes() throws {
+        let left = pose(x: -0.17, y: -0.06)
+        let right = pose(x: 0.17, y: 0.24)
+        var run = CalibrationRun()
+        for i in 0..<10 { run.update(left, at: Double(i) / 24) }
+        run.update(nil, at: 0.45)
+        XCTAssertEqual(run.progress, 0)
+        for i in 0...20 { run.update(left, at: 0.5 + Double(i) / 24) }
+        XCTAssertEqual(run.step, .lowerRight)
+        for i in 0...20 { run.update(left, at: 1.4 + Double(i) / 24) }
+        XCTAssertEqual(run.step, .lowerRight)
+        for i in 0...20 { run.update(right, at: 2.4 + Double(i) / 24) }
+        XCTAssertEqual(run.step, .pinch)
+        for i in 0...20 { run.update(pose(gap: 0.24), at: 3.4 + Double(i) / 24) }
+        XCTAssertEqual(run.step, .complete)
+        let calibration = try XCTUnwrap(run.result)
+        XCTAssertEqual(calibration.contact, 0.325, accuracy: 0.001)
+        engine = GestureEngine(options: MotionOptions(calibration: calibration))
+        XCTAssertEqual(settle(left), [.move(.zero)])
+        _ = engine.reset()
+        XCTAssertEqual(settle(right), [.move(CGPoint(x: 1, y: 1))])
+        _ = engine.update(pose(gap: 0.31), at: 0.15)
+        XCTAssertEqual(engine.gesture, .pinching)
+        XCTAssertNil(HandCalibration(near: .zero, far: .zero, contact: 0.24))
+    }
+
+    func testPredictionReducesLagButDoesNotJumpWhenDirectionChanges() throws {
+        func path(_ predict: Bool) -> [CGFloat] {
+            var e = GestureEngine(options: MotionOptions(prediction: predict))
+            return [0.0, 0, 0, 0, 0.02, 0.04, 0.06, 0.02].enumerated().compactMap { i, x in
+                guard case .move(let point) = e.update(pose(x: x), at: Double(i) * 0.04).first else { return nil }
+                return point.x
+            }
+        }
+        let filtered = path(false)
+        let predicted = path(true)
+        XCTAssertEqual(filtered.count, predicted.count)
+        XCTAssertGreaterThan(predicted.count, 3)
+        XCTAssertGreaterThan(predicted[2], filtered[2])
+        XCTAssertLessThanOrEqual(predicted[2] - filtered[2], 0.016)
+        XCTAssertLessThan(try XCTUnwrap(predicted.last), predicted[predicted.count - 2])
+    }
+
+    func testInertiaDecaysOnlyWhileMaintainingTheV() {
+        engine = GestureEngine(options: MotionOptions(inertia: true))
+        settle(pose(2))
+        _ = engine.update(pose(2, y: -0.05), at: 0.16)
+        guard case let .scroll(_, coast) = engine.update(pose(2, y: -0.05), at: 0.21).first else {
+            return XCTFail("Missing momentum")
+        }
+        XCTAssertTrue((1...30).contains(coast))
+        XCTAssertEqual(engine.update(nil, at: 0.26), [])
+        XCTAssertEqual(engine.update(pose(2), at: 0.30), [])
+        XCTAssertEqual(engine.update(pose(2), at: 0.44), [])
+        XCTAssertEqual(engine.update(pose(2), at: 0.52), [])
+    }
+
+    func testPairRequiresTwoPinchesAndNeverEmitsPointerEvents() {
+        func hands(_ span: Double) -> [HandPose] {
+            [pose(gap: 0.18, x: span / -2), pose(gap: 0.18, x: span / 2)]
+        }
+        var pair = PairZoom()
+        XCTAssertNil(PairZoom.distance([pose(), pose()]))
+        XCTAssertNil(PairZoom.distance(hands(0.10)))
+        for i in 0...9 { XCTAssertEqual(pair.update(hands(0.35), at: Double(i) / 24), []) }
+        XCTAssertTrue(pair.active)
+        XCTAssertEqual(pair.update(hands(0.45).reversed(), at: 0.42), [.zoomIn])
+        XCTAssertEqual(pair.update(hands(0.35), at: 0.50), [])
+        XCTAssertEqual(pair.update(hands(0.35), at: 0.61), [.zoomOut])
+        XCTAssertEqual(pair.update([pose()], at: 0.67), [])
+        XCTAssertFalse(pair.active)
+        XCTAssertEqual(pair.update(hands(0.52), at: 0.71), [])
+    }
+
+    func testLearnedSignsUseOnlyFeaturesAndRequireAValidRelease() throws {
+        var trainer = SignTraining()
+        for i in 0...40 {
+            trainer.update(pose(2, x: Double(i) * 0.003), at: Double(i) / 30)
+        }
+        let template = try XCTUnwrap(trainer.template)
+        let data = try JSONEncoder().encode(template)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [Double]])
+        XCTAssertEqual(object.keys.sorted(), ["means"])
+        XCTAssertEqual(object["means"]?.count, 10)
+        var classifier = SignRecognizer(requireNeutral: true)
+        func feed(_ hand: HandPose?, from: Int) -> [Int] {
+            (from..<(from + 24)).compactMap { classifier.update(hand, templates: [template], at: Double($0) / 24) }
+        }
+        XCTAssertEqual(feed(pose(2), from: 0), [])
+        XCTAssertEqual(feed(pose(4), from: 24), [])
+        XCTAssertEqual(feed(pose(2, palm: 0.12, aspect: 1.2), from: 48), [0])
+        XCTAssertEqual(feed(nil, from: 72), [])
+        XCTAssertEqual(feed(pose(2), from: 96), [])
+        XCTAssertEqual(feed(pose(4), from: 120), [])
+        XCTAssertEqual(feed(pose(2), from: 144), [0])
+    }
+
+    func testUnstableRecordingAndAmbiguousMatchesDoNotTrigger() throws {
+        var trainer = SignTraining()
+        for i in 0...60 { trainer.update(pose(i % 2 == 0 ? 2 : 3), at: Double(i) / 24) }
+        XCTAssertNil(trainer.template)
+        for i in 61...100 { trainer.update(pose(3), at: Double(i) / 24) }
+        let t = try XCTUnwrap(trainer.template)
+        XCTAssertTrue(t.overlaps(t))
+        var classifier = SignRecognizer()
+        for i in 0...50 { XCTAssertNil(classifier.update(pose(3), templates: [t, t], at: Double(i) / 24)) }
+    }
+}

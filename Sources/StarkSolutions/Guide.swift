@@ -48,12 +48,52 @@ enum Guide: String, CaseIterable {
         }
     }
 
+    static let pairSteps = [
+        Step("Dos pinzas", "Junta índice y pulgar en cada mano. Separa las manos a la misma altura y mantenlas quietas un instante."),
+        Step("Separa", "Mantén las pinzas cerradas y aleja las manos entre sí para ampliar. El puntero se queda quieto."),
+        Step("Acerca", "Acerca las manos para reducir. Si abres una pinza o retiras una mano, el control se pausa.")
+    ]
+
+    func title(for layout: ActionLayout) -> String {
+        switch self {
+        case .click where layout.tap != .click: return layout.tap.title
+        case .drag where layout.tap != .click: return "Arrastre desactivado"
+        case .swipe where layout.left != .forward || layout.right != .back: return "Deslizar tres dedos"
+        case .zoom where layout.open != .zoomIn || layout.close != .zoomOut: return "Abrir y cerrar la pinza"
+        default: return rawValue
+        }
+    }
+
+    func steps(for layout: ActionLayout) -> [Step] {
+        switch self {
+        case .click where layout.tap != .click:
+            return [Step("Apunta", "Extiende el índice y dobla los otros tres dedos. Acción asignada · \(layout.tap.title)."),
+                    Step("Junta", "Junta un instante el pulgar y la punta del índice sin mover la palma."),
+                    Step("Suelta", "Separa los dedos antes de 0,36 segundos. La pinza sostenida no inicia un arrastre.")]
+        case .drag where layout.tap != .click:
+            return [Step("Revisa", "La pinza breve tiene asignada otra acción. Para arrastrar, asígnale Clic en Ajustes → Acciones."),
+                    Step("Comprueba", "Si la app activa tiene un perfil propio, elige Navegación en Ajustes → Por aplicación."),
+                    Step("Practica", "Puedes practicar el arrastre en el Laboratorio con cualquier perfil.")]
+        case .swipe where layout.left != .forward || layout.right != .back:
+            return [steps[0], Step("Desliza", "Izquierda · \(layout.left.title). Derecha · \(layout.right.title)."),
+                    Step("Repite", "Descansa la mano y vuelve a levantar tres dedos para repetir la acción.")]
+        case .zoom where layout.open != .zoomIn || layout.close != .zoomOut:
+            return [Step("Forma una O", "Junta el índice y el pulgar. Mantén extendidos los otros tres dedos."),
+                    Step("Abre", "Separa el índice y el pulgar poco a poco. Acción al abrir · \(layout.open.title)."),
+                    Step("Cierra", "Acerca el índice y el pulgar. Acción al cerrar · \(layout.close.title).")]
+        case .zoom where layout.tap != .click:
+            return [Step("Forma una O", "Junta el índice y el pulgar y extiende los otros tres dedos para hacer zoom."),
+                    steps[1], steps[2]]
+        default: return steps
+        }
+    }
+
     var steps: [Step] {
         switch self {
         case .pointer:
             return [
                 Step("Apunta", "Extiende el índice, separa el pulgar y dobla los otros tres dedos. Mantén la muñeca a la vista."),
-                Step("Mueve", "Desplaza la mano en cualquier dirección. La punta del índice guía el puntero por la pantalla principal."),
+                Step("Mueve", "Desplaza la mano en cualquier dirección. La punta del índice guía el puntero por la pantalla elegida."),
                 Step("Descansa", "Abre la mano para dejar el puntero donde está. Vuelve a apuntar cuando quieras moverlo.")
             ]
         case .click:
