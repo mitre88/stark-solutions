@@ -1,0 +1,58 @@
+# Stark Solutions
+
+[![macOS](https://github.com/mitre88/stark-solutions/actions/workflows/macos.yml/badge.svg)](https://github.com/mitre88/stark-solutions/actions/workflows/macos.yml) · [English guide](docs/README.en.md) · [Contribuir](CONTRIBUTING.md) · [Licencia MIT](LICENSE)
+
+Controla la Mac con una mano frente a la cámara integrada de tu MacBook. Apunta para mover el cursor, haz una pinza para arrastrar o separa los dedos para ampliar una página. Puedes practicar todos los gestos en la vista previa antes de dar permiso para controlar otras apps.
+
+![Ventana de Stark Solutions con la guía de zoom y la cámara apagada](docs/studio.png)
+
+**Versión experimental 0.1.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
+
+## Instalar desde el código
+
+Necesitas una MacBook con macOS 14 o posterior, cámara integrada y Xcode 15 o posterior con las herramientas de línea de comandos. Abre Terminal y ejecuta lo siguiente.
+
+```sh
+git clone https://github.com/mitre88/stark-solutions.git
+cd stark-solutions
+./scripts/build-app.sh
+open 'dist/Stark Solutions.app'
+```
+
+La compilación crea una app para la arquitectura de tu Mac, con firma local. Puedes moverla a Aplicaciones antes de otorgar permisos. Abre el paquete `.app` para que macOS lea la descripción del uso de la cámara. Si recompilas con firma local, macOS podría solicitar permisos de nuevo.
+
+## Tu primera sesión
+
+1. Elige un gesto en el panel derecho para ver la posición de la mano.
+2. Pulsa **Iniciar cámara** y acepta el permiso de Cámara. Ilumina la mano de frente y deja la muñeca dentro del encuadre. La vista actúa como un espejo. Si hay retraso, cierra las tareas pesadas que ya no necesites.
+3. Con **Solo vista previa**, confirma que los puntos siguen tus dedos y que la etiqueta del gesto cambia. El puntero debe permanecer quieto. Usa una sola mano.
+4. Pulsa **Activar control**. En Ajustes del Sistema → Privacidad y seguridad → Accesibilidad, autoriza Stark Solutions. Regresa y vuelve a pulsar **Activar control**. Prueba primero en un documento vacío.
+5. **Pausar control** conserva la vista previa. **Apagar cámara** termina la sesión. Con el control activo, **Control + Opción + Esc** apaga ambos aunque estés en otra app. El menú de la mano también permite detener la sesión.
+
+## Gestos
+
+| Acción | Cómo hacerla |
+| --- | --- |
+| Mover el puntero | Extiende solo el índice, separa el pulgar y mueve la mano. El área central de la cámara corresponde a la pantalla principal. |
+| Clic | Primero apunta. Junta el pulgar y el índice por un instante y suelta antes de 0,36 s. Mantén la palma quieta. |
+| Arrastrar | Apunta y mantén la misma pinza medio segundo. Mueve la palma y abre la pinza para soltar. |
+| Desplazar | Forma una V con índice y medio. Mueve la mano vertical u horizontalmente. |
+| Zoom | Forma una O con índice y pulgar, con los otros tres dedos extendidos. Espera un instante. Abre la pinza para ampliar y ciérrala para reducir. |
+| Volver o avanzar | Extiende índice, medio y anular. Tras una pausa breve, desliza a la derecha para volver o a la izquierda para avanzar. Cambia de postura antes de repetir. |
+
+El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. La compatibilidad depende de la app y de la distribución del teclado. El proyecto cubre una parte de los gestos del trackpad. Aún no incluye magnificación multitáctil continua, cambio de escritorio ni control de varias pantallas.
+
+## Cámara y privacidad
+
+- La captura utiliza la cámara integrada. No cambia automáticamente a un iPhone, cámara virtual o dispositivo externo. No solicita micrófono.
+- El video y los puntos se procesan en memoria. La app no graba, transmite ni guarda imágenes, y no incluye telemetría.
+- Si desaparece la mano, se cancela el gesto y se intenta soltar cualquier arrastre. Ante dos manos, pérdida de permisos, retraso de video o cinco segundos sin mano, se desactiva el control. El inicio y la reactivación requieren intervención explícita.
+- Para revisar el hardware sin enviar eventos, cierra la app y ejecuta `open 'dist/Stark Solutions.app' --args --camera-check`. Tras autorizar la cámara, muestra una mano y apunta. La prueba se detiene tras diez segundos de video y muestra solo conteos. [Diagnóstico y pruebas](docs/verification.md).
+
+## Participar
+
+Recibimos [reportes y propuestas](https://github.com/mitre88/stark-solutions/issues/new/choose) en español e inglés. También puedes hacer un fork, crear una rama y enviar un pull request a `main`. Para validar cambios usa `swift test` y `./scripts/build-app.sh`. Las pruebas automáticas no necesitan permisos de cámara ni Accesibilidad.
+
+Son especialmente útiles las pruebas con distintas condiciones de iluminación, las mejoras de accesibilidad y los gestos con menos fatiga. Describe el resultado sin adjuntar grabaciones de personas.
+
+[Guía para contribuir](CONTRIBUTING.md) · [Arquitectura](docs/architecture.md) · [Código de conducta](CODE_OF_CONDUCT.md) · [Reportar un problema de seguridad](SECURITY.md)

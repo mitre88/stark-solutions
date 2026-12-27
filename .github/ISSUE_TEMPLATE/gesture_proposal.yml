@@ -1,0 +1,35 @@
+name: Gesture proposal / Proponer un gesto
+description: Suggest a movement, a command or an accessibility improvement.
+title: "[Gesture] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Spanish is welcome. Puedes escribir en español.
+        Use words or synthetic coordinates only. Please omit photos, videos and personal or medical information.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What task would become easier?
+      description: Describe the desired Mac action and where the current controls fall short.
+    validations:
+      required: true
+  - type: textarea
+    id: motion
+    attributes:
+      label: Starting pose, movement and release
+      description: Explain how to start, repeat, finish and cancel the gesture with one hand.
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: How could we tell it apart from other movements?
+      description: Suggest a similar pose that must do nothing and what should happen if tracking is lost.
+    validations:
+      required: true
+  - type: textarea
+    id: comfort
+    attributes:
+      label: Comfort and alternatives
+      description: Consider left and right hands, limited range of motion, fatigue or a different way to trigger the same action.

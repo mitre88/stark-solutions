@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+DerivedData/
+dist/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.app
+*.dSYM/
+*.xcresult/
+*.mov
+*.mp4
+*.log
+.env*
+*.p12
+*.mobileprovision

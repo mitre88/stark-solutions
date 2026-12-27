@@ -1,0 +1,44 @@
+name: Bug report / Reportar un error
+description: Describe a reproducible issue with setup, preview or a gesture.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Spanish is welcome. Puedes escribir en español.
+        Keep this report text-only. Omit footage, personal information and raw logs.
+        For unexpected camera access or input while control is off, [report privately](https://github.com/mitre88/stark-solutions/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: App version or commit, macOS version and Mac model
+      description: Omit serial numbers and device identifiers.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did this happen?
+      options:
+        - Build or launch
+        - Camera startup or permissions
+        - Preview with control off
+        - System control enabled
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce safely
+      description: Include the pose, movement, approximate timing and lighting if relevant. Avoid repeating unsafe actions.
+      placeholder: "In preview, I held up an open palm, pointed for a second and lowered my hand."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected result, actual result and frequency
+      description: Include the displayed gesture and how many attempts were affected.
+    validations:
+      required: true

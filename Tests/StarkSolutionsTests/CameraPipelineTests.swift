@@ -1,0 +1,63 @@
+import AppKit
+import CoreVideo
+import StarkCore
+import XCTest
+@testable import StarkSolutions
+
+final class CameraPipelineTests: XCTestCase {
+    func testVisionAndPreviewShareMirroredCoordinates() throws {
+        // Four plain color quadrants, with red only in the upper left of the raw buffer.
+        let width = 640
+        let height = 360
+        var result: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &result)
+        let buffer = try XCTUnwrap(result)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        for y in 0..<height {
+            let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt32.self)
+            for x in 0..<width {
+                row[x] = y < height / 2
+                    ? (x < width / 2 ? 0xffff0000 : 0xff0000ff)
+                    : (x < width / 2 ? 0xff00ff00 : 0xff000000)
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        let frame = try HandAnalyzer().analyze(buffer, at: 1.25)
+        XCTAssertNil(frame.pose)
+        XCTAssertFalse(frame.multipleHands)
+        XCTAssertEqual(frame.timestamp, 1.25)
+        XCTAssertEqual(frame.image.width, width)
+        XCTAssertEqual(frame.image.height, height)
+        let point = try XCTUnwrap(HandAnalyzer.previewPoint(CGPoint(x: 0.25, y: 0.75), confidence: 0.9))
+        XCTAssertEqual(point, CGPoint(x: 0.75, y: 0.25))
+        let preview = NSBitmapImageRep(cgImage: frame.image)
+        let color = try XCTUnwrap(preview.colorAt(x: Int(point.x * CGFloat(width)), y: Int(point.y * CGFloat(height)))?
+            .usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(color.redComponent, 0.95)
+        XCTAssertLessThan(color.greenComponent, 0.05)
+        XCTAssertLessThan(color.blueComponent, 0.05)
+    }
+
+    func testUncertainOrOutOfFrameLandmarksAreOmitted() {
+        XCTAssertNil(HandAnalyzer.previewPoint(.zero, confidence: 0.15))
+        XCTAssertNil(HandAnalyzer.previewPoint(CGPoint(x: -0.01, y: 0.5), confidence: 0.99))
+        XCTAssertNil(HandAnalyzer.previewPoint(CGPoint(x: 0.5, y: 1.01), confidence: 0.99))
+        XCTAssertNil(HandAnalyzer.previewPoint(CGPoint(x: CGFloat.nan, y: 0.5), confidence: 0.99))
+        XCTAssertEqual(HandAnalyzer.previewPoint(.zero, confidence: 1), CGPoint(x: 1, y: 1))
+    }
+
+    func testTwoHandsCannotExposeAControlPose() throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+                                           bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        let pose = HandPose(points: [.wrist: .zero])
+        let one = CameraFrame(image: image, pose: pose, multipleHands: false, timestamp: 1)
+        let two = CameraFrame(image: image, pose: pose, multipleHands: true, timestamp: 2)
+        XCTAssertNotNil(one.pose)
+        XCTAssertNil(two.pose)
+        XCTAssertTrue(two.multipleHands)
+    }
+}
