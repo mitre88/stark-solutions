@@ -21,7 +21,7 @@ open 'dist/Stark Solutions.app'
 
 La compilación crea una app para la arquitectura de tu Mac, con firma local. Puedes moverla a Aplicaciones antes de otorgar permisos. Abre el paquete `.app` para que macOS lea la descripción del uso de la cámara. Si recompilas con firma local, macOS podría solicitar permisos de nuevo.
 
-Si el repositorio está en una carpeta sincronizada con iCloud y falla la verificación de firma, crea la app directamente en una carpeta local. Ejecuta `./scripts/build-app.sh ~/Applications` y después `open "$HOME/Applications/Stark Solutions.app"`.
+Si guardas el repositorio en iCloud, elige una carpeta local para la app. Ejecuta `./scripts/build-app.sh ~/Applications` y después `open "$HOME/Applications/Stark Solutions.app"`. El script detecta destinos de iCloud antes de reemplazar una copia anterior porque la sincronización puede invalidar la firma.
 
 ## Tu primera sesión
 

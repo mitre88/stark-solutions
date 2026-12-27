@@ -20,7 +20,7 @@ Autoriza la cámara si macOS lo solicita. Muestra primero una mano abierta y lue
 
 | Síntoma | Comprobación |
 | --- | --- |
-| La verificación de firma falla en Documentos o Escritorio | Prueba `./scripts/build-app.sh ~/Applications`. Algunas carpetas sincronizadas añaden metadatos al paquete. El script verifica la copia final e intenta restaurar la versión anterior si falla. |
+| El script detecta iCloud o falla la verificación de firma | Ejecuta `./scripts/build-app.sh ~/Applications`. Algunas carpetas sincronizadas añaden metadatos al paquete. El script evita instalar en iCloud, verifica la copia final en destinos locales e intenta restaurar la versión anterior si falla. |
 | No aparece video | Abre la tapa. Comprueba Cámara en Ajustes del Sistema → Privacidad y seguridad. Cierra otras apps de videollamada si la cámara está ocupada. |
 | Hay imagen pero faltan puntos | Ilumina la mano de frente, evita el contraluz y muestra también la muñeca. Aleja la mano si se cortan los dedos. |
 | El control se pausa | Evita que entre otra mano en el encuadre. Revisa los fps y la carga del sistema. El control exige imágenes recientes. |

@@ -7,6 +7,19 @@ if [[ $# -gt 1 || "${1:-}" = -* ]]; then
     exit 2
 fi
 output="${1:-dist}"
+mkdir -p "$output"
+# iCloud can add Finder metadata after codesign has returned successfully.
+# Check the actual destination before compiling or moving an existing app.
+synced="$(swift -e '
+    import Foundation
+    let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    print(FileManager.default.isUbiquitousItem(at: directory.resolvingSymlinksInPath()))
+' "$output")"
+if [[ "$synced" == true ]]; then
+    echo "This output folder is managed by iCloud, which can invalidate the app signature." >&2
+    echo "Choose a local folder, for example: ./scripts/build-app.sh ~/Applications" >&2
+    exit 1
+fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/stark.XXXXXXXX")"
 destination="$output/Stark Solutions.app"
 installed=false
@@ -21,7 +34,7 @@ cleanup() {
 }
 trap cleanup EXIT
 app="$work/Stark Solutions.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/App.iconset" "$output"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/App.iconset"
 # Compile the two package targets as whole modules, for this Mac's architecture.
 minimum="$(plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)"
 flags=(-swift-version 5 -target "$(uname -m)-apple-macosx$minimum" -O -whole-module-optimization -parse-as-library)

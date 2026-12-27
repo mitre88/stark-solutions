@@ -19,7 +19,7 @@ open 'dist/Stark Solutions.app'
 
 This builds a locally signed app for the current architecture. Move it to Applications first if you plan to keep it there. Launch the bundle so that macOS can read its camera usage description. Rebuilding the app may require renewed permission.
 
-If the project is in an iCloud-synced folder and signature verification fails, choose a local destination. Run `./scripts/build-app.sh ~/Applications` followed by `open "$HOME/Applications/Stark Solutions.app"`.
+If you keep the project in iCloud, choose a local destination for the app. Run `./scripts/build-app.sh ~/Applications` followed by `open "$HOME/Applications/Stark Solutions.app"`. The script detects iCloud destinations before replacing an existing build because synchronization can invalidate the signature.
 
 ## First session
 

@@ -29,6 +29,12 @@ Las lecturas en vivo cubren aproximadamente un segundo. La prueba resume diez se
 
 Con control activo, retirar la mano cancela el gesto en curso. Al cabo de cinco segundos sin una mano completa, se pausa el control. Si la ventana está oculta, cualquier pausa también apaga la cámara. El modo de bajo consumo de macOS limita el análisis a 15 fps y la presión térmica elevada lo limita a 12 fps. El estado térmico crítico detiene la sesión hasta que inicies otra.
 
+### Medir el reposo de la app
+
+Abre la guía sin encender la cámara. En Monitor de Actividad localiza el proceso `StarkSolutions` y compara su tiempo acumulado de CPU antes y después de un minuto sin interacción. Anota si la ventana estaba visible. Si hay varias instancias, comprueba que ambas lecturas correspondan al mismo PID.
+
+En una comprobación local de la app 0.2.0 compilada para Apple M5, dos lecturas de `ps` separadas por 51 segundos mostraron el mismo tiempo de CPU acumulado de 1,48 s y 0,0 % de CPU instantánea. La cámara estaba apagada. La resolución del contador era de una centésima de segundo. Esta observación describe una sesión en reposo y no mide el consumo del control oculto ni el gasto de batería.
+
 ## Comparación reproducible de la versión 0.2.0
 
 Se ejecutaron cuatro rondas por escenario en un Mac con Apple M5 y 16 GB, macOS 27.3 y Swift 6.4. Cada proceso calentó Vision durante diez imágenes y recibió durante ocho segundos un patrón YUV sintético de 1280 × 720 a 30 Hz. El orden de los escenarios se invirtió en las rondas pares. Los datos son las medianas de cuatro procesos nuevos por fila. Los intervalos entre paréntesis indican mínimo y máximo de CPU.
