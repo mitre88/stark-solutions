@@ -24,9 +24,16 @@ body:
         - Camera startup or permissions
         - Preview with control off
         - System control enabled
+        - Performance or background use
         - Other
     validations:
       required: true
+  - type: input
+    id: workload
+    attributes:
+      label: Performance profile, window visibility and relevant readings (optional)
+      description: For performance reports, use Rendimiento. Type only the numbers and context. Do not share a camera screenshot.
+      placeholder: "Equilibrado, visible behind another app, preview only, 12 fps, 42 ms"
   - type: textarea
     id: steps
     attributes:

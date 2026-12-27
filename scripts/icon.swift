@@ -2,8 +2,8 @@ import AppKit
 
 // Vector source for the app icon. Run via build-app.sh.
 let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let mint = NSColor(srgbRed: 0.39, green: 0.96, blue: 0.80, alpha: 1)
-let navy = NSColor(srgbRed: 0.045, green: 0.105, blue: 0.16, alpha: 1)
+let white = NSColor.white
+let blue = NSColor(srgbRed: 0.071, green: 0.36, blue: 0.855, alpha: 1)
 for size in [16, 32, 128, 256, 512] {
     for factor in [1, 2] {
         let pixels = size * factor
@@ -19,7 +19,7 @@ for size in [16, 32, 128, 256, 512] {
         graphics.cgContext.scaleBy(x: ratio, y: ratio)
         let base = NSBezierPath(roundedRect: NSRect(x: 10, y: 10, width: 108, height: 108),
                                 xRadius: 25, yRadius: 25)
-        navy.setFill()
+        blue.setFill()
         base.fill()
         let hand = NSBezierPath()
         hand.move(to: NSPoint(x: 38, y: 77))
@@ -42,7 +42,7 @@ for size in [16, 32, 128, 256, 512] {
         hand.lineWidth = 5.5
         hand.lineJoinStyle = .round
         hand.lineCapStyle = .round
-        mint.setStroke()
+        white.setStroke()
         hand.stroke()
         NSColor.white.setFill()
         NSBezierPath(ovalIn: NSRect(x: 29, y: 71, width: 13, height: 13)).fill()

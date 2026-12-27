@@ -6,7 +6,7 @@ Controla la Mac con una mano frente a la cámara integrada de tu MacBook. Apunta
 
 ![Ventana de Stark Solutions con la guía de zoom y la cámara apagada](docs/studio.png)
 
-**Versión experimental 0.1.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
+**Versión experimental 0.2.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
 
 ## Instalar desde el código
 
@@ -21,13 +21,15 @@ open 'dist/Stark Solutions.app'
 
 La compilación crea una app para la arquitectura de tu Mac, con firma local. Puedes moverla a Aplicaciones antes de otorgar permisos. Abre el paquete `.app` para que macOS lea la descripción del uso de la cámara. Si recompilas con firma local, macOS podría solicitar permisos de nuevo.
 
+Si el repositorio está en una carpeta sincronizada con iCloud y falla la verificación de firma, crea la app directamente en una carpeta local. Ejecuta `./scripts/build-app.sh ~/Applications` y después `open "$HOME/Applications/Stark Solutions.app"`.
+
 ## Tu primera sesión
 
-1. Elige un gesto en el panel derecho para ver la posición de la mano.
+1. Elige un gesto en la barra izquierda. Pulsa cada uno de los tres pasos para ver cómo colocar y mover la mano antes de iniciar la cámara.
 2. Pulsa **Iniciar cámara** y acepta el permiso de Cámara. Ilumina la mano de frente y deja la muñeca dentro del encuadre. La vista actúa como un espejo. Si hay retraso, cierra las tareas pesadas que ya no necesites.
 3. Con **Solo vista previa**, confirma que los puntos siguen tus dedos y que la etiqueta del gesto cambia. El puntero debe permanecer quieto. Usa una sola mano.
 4. Pulsa **Activar control**. En Ajustes del Sistema → Privacidad y seguridad → Accesibilidad, autoriza Stark Solutions. Regresa y vuelve a pulsar **Activar control**. Prueba primero en un documento vacío.
-5. **Pausar control** conserva la vista previa. **Apagar cámara** termina la sesión. Con el control activo, **Control + Opción + Esc** apaga ambos aunque estés en otra app. El menú de la mano también permite detener la sesión.
+5. **Pausar control** conserva la vista previa. **Apagar cámara** termina la sesión. Con el control activo, **Control + Opción + Esc** apaga ambos aunque estés en otra app. El menú de Stark Solutions en la barra de macOS también permite detener la sesión.
 
 ## Gestos
 
@@ -42,12 +44,30 @@ La compilación crea una app para la arquitectura de tu Mac, con firma local. Pu
 
 El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. La compatibilidad depende de la app y de la distribución del teclado. El proyecto cubre una parte de los gestos del trackpad. Aún no incluye magnificación multitáctil continua, cambio de escritorio ni control de varias pantallas.
 
+## Rendimiento y segundo plano
+
+Abre **Rendimiento** en la barra izquierda o pulsa **⌘,**. El panel muestra fotogramas analizados por segundo, latencia mediana, uso de CPU y pico de memoria de la app. Elige un perfil según la tarea.
+
+| Perfil | Con la mano a la vista | Control con ventana oculta | Cuándo usarlo |
+| --- | ---: | ---: | --- |
+| Ahorro | 15 fps | 15 fps | Para reducir trabajo mientras lees o presentas. |
+| Equilibrado | 24 fps | 20 fps | Para el uso diario. Es el perfil inicial. |
+| Fluido | 30 fps | 24 fps | Para seguir movimientos más rápidos. |
+
+Son límites de análisis. El rendimiento real depende de la Mac y de su carga. La app los reduce cuando macOS ahorra batería o la temperatura sube.
+
+- **Solo vista previa.** Al ocultar, minimizar o cubrir por completo la ventana, se apaga la cámara. Si la ventana sigue visible, el análisis baja tras 1,5 segundos sin una mano completa y se detiene al minuto.
+- **Control activo.** Puedes usar otras apps con la ventana oculta. La cámara sigue encendida y el reconocimiento continúa sin generar video para la interfaz. Si prefieres detener todo, desmarca **Mantener el control al ocultar la ventana**. La app nunca reactiva la cámara por sí sola al volver.
+- **Sesión terminada.** Al cerrar la ventana se detienen la cámara, el reconocimiento y el temporizador de vigilancia. El menú queda disponible para reabrir la app. Con **⌘Q** se sale del proceso.
+
+[Mediciones y método de prueba](docs/performance.md) · [Estilo y accesibilidad](docs/design.md)
+
 ## Cámara y privacidad
 
 - La captura utiliza la cámara integrada. No cambia automáticamente a un iPhone, cámara virtual o dispositivo externo. No solicita micrófono.
 - El video y los puntos se procesan en memoria. La app no graba, transmite ni guarda imágenes, y no incluye telemetría.
 - Si desaparece la mano, se cancela el gesto y se intenta soltar cualquier arrastre. Ante dos manos, pérdida de permisos, retraso de video o cinco segundos sin mano, se desactiva el control. El inicio y la reactivación requieren intervención explícita.
-- Para revisar el hardware sin enviar eventos, cierra la app y ejecuta `open 'dist/Stark Solutions.app' --args --camera-check`. Tras autorizar la cámara, muestra una mano y apunta. La prueba se detiene tras diez segundos de video y muestra solo conteos. [Diagnóstico y pruebas](docs/verification.md).
+- Para probar el hardware sin enviar eventos, pulsa **Probar 10 s**. Muestra una mano y apunta. La cámara se apaga al terminar y **Rendimiento** conserva el resumen en memoria hasta la próxima sesión. [Diagnóstico y pruebas](docs/verification.md).
 
 ## Participar
 

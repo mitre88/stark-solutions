@@ -31,6 +31,8 @@ If an issue occurs only during system control, describe what already happened. D
 - For a recognition change, add a synthetic sequence of `HandPose` values with explicit timestamps to `Tests/StarkCoreTests`. Assert both the intended command and a nearby pose that must stay idle.
 - For a change to camera handling or event output, use generated buffers or test doubles in `Tests/StarkSolutionsTests`. Automated tests must never open a live camera, request permissions, move the real pointer or send keystrokes.
 - Check transitions such as losing the hand mid-drag, pausing control and restarting preview. Preserve local processing and explicit user activation.
+- For a performance change, run `./scripts/profile.sh 8 4` from a full clone. Report the hardware, scenario, analysis rate and CPU range. Follow the [measurement guide](docs/performance.md) and keep power or battery claims separate from process CPU measurements.
+- For changes to the interface, check the [visual and accessibility guidelines](docs/design.md). Include camera-off views at the smallest and default window sizes, with no personal data.
 
 ## Send a pull request
 

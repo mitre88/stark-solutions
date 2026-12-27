@@ -10,6 +10,7 @@
 - [ ] Built the app with `./scripts/build-app.sh`.
 - [ ] Checked the affected flow in preview with control off.
 - [ ] Covered accidental triggers and loss of tracking where relevant.
+- [ ] Checked background behavior and reported measurements for performance changes.
 - [ ] Updated user or contributor documentation where relevant.
 
 ## Privacy and permissions

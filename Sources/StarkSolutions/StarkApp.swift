@@ -2,20 +2,27 @@ import SwiftUI
 
 @main
 struct StarkApp: App {
-    @StateObject private var session = SessionController(driver: MacEventDriver(), shortcut: EmergencyStop())
+    @StateObject private var session = SessionController(
+        driver: MacEventDriver(), shortcut: EmergencyStop(), preferences: .standard, limit: .current
+    )
 
     @State private var requestedCheck = CommandLine.arguments.contains("--camera-check")
 
     var body: some Scene {
         Window("Stark Solutions", id: "studio") {
             Studio(session: session)
+                .background { WindowMonitor(session: session).frame(width: 0, height: 0) }
                 .onAppear {
+                    session.updateEnergy(.current)
                     if requestedCheck {
                         requestedCheck = false
                         session.runCameraCheck()
                     }
                 }
-                .onDisappear { session.stop() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
+                    .receive(on: RunLoop.main)) { _ in session.updateEnergy(.current) }
+                .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+                    .receive(on: RunLoop.main)) { _ in session.updateEnergy(.current) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     session.stop()
                 }
@@ -30,11 +37,12 @@ struct StarkApp: App {
                 }
                 .onExitCommand { session.stop() }
         }
+        .defaultSize(width: 1056, height: 704)
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
         .commands { CommandGroup(replacing: .newItem) {} }
 
-        MenuBarExtra("Stark Solutions", systemImage: session.controlling ? "hand.raised.fill" : "hand.raised") {
+        MenuBarExtra("Stark Solutions", systemImage: session.controlling ? "hand.raised.fill" : (session.running ? "video" : "hand.raised")) {
             StatusMenu(session: session)
         }
     }
@@ -45,12 +53,19 @@ private struct StatusMenu: View {
     @ObservedObject var session: SessionController
 
     var body: some View {
+        Text(session.controlling ? "Control activo" : (session.running ? "Vista previa" : "Cámara apagada"))
+        if session.running {
+            Text("\(session.profile.name) · hasta \(session.plan.analysisFPS) fps")
+        }
+        Divider()
         Button("Mostrar Stark Solutions") {
             openWindow(id: "studio")
             NSApp.activate(ignoringOtherApps: true)
         }
         if session.controlling {
-            Button("Pausar control") { session.pause() }
+            if session.visibility != .hidden {
+                Button("Pausar control") { session.pause() }
+            }
         }
         if session.mode != .off {
             Button("Apagar cámara y control") { session.stop() }

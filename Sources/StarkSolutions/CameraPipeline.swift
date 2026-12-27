@@ -5,13 +5,13 @@ import StarkCore
 import Vision
 
 struct CameraFrame {
-    let image: CGImage
+    let image: CGImage?
     let pose: HandPose?
     let multipleHands: Bool
     /// Host time at capture, before inference and UI scheduling.
     let timestamp: TimeInterval
 
-    init(image: CGImage, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval) {
+    init(image: CGImage?, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval) {
         self.image = image
         self.pose = multipleHands ? nil : pose
         self.multipleHands = multipleHands
@@ -35,11 +35,16 @@ final class CameraPipeline {
     }
 
     @MainActor
-    func start(onFrame: @escaping (CameraFrame) -> Void, onError: @escaping (String) -> Void) {
+    func start(plan: CapturePlan, onFrame: @escaping (CameraFrame) -> Void, onError: @escaping (String) -> Void) {
         stop()
-        let stream = CameraStream(queue: queue, analysisQueue: analysisQueue, onFrame: onFrame, onError: onError)
+        let stream = CameraStream(queue: queue, analysisQueue: analysisQueue, plan: plan, onFrame: onFrame, onError: onError)
         self.stream = stream
         queue.async { stream.open() }
+    }
+
+    @MainActor
+    func update(_ plan: CapturePlan) {
+        stream?.update(plan)
     }
 
     @MainActor
@@ -65,21 +70,28 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
     private var observers: [NSObjectProtocol] = []
     // Accessed only on analysisQueue.
     private lazy var analyzer = HandAnalyzer()
+    private var scheduler = FrameScheduler()
 
     // The main queue can be busy. Keep only the newest frame for delivery.
     private enum State { case active, failed, cancelled }
     private let lock = NSLock()
     private var state = State.active
     private var captureClock: CMClock?
+    private var plan: CapturePlan
     private var latest: CameraFrame?
     private var isActive: Bool { lock.withLock { state == .active } }
 
-    init(queue: DispatchQueue, analysisQueue: DispatchQueue,
+    init(queue: DispatchQueue, analysisQueue: DispatchQueue, plan: CapturePlan,
          onFrame: @escaping (CameraFrame) -> Void, onError: @escaping (String) -> Void) {
         self.queue = queue
         self.analysisQueue = analysisQueue
+        self.plan = plan
         self.onFrame = onFrame
         self.onError = onError
+    }
+
+    func update(_ next: CapturePlan) {
+        lock.withLock { plan = next }
     }
 
     func open() {
@@ -175,17 +187,20 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard isActive, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+        let (active, clock, budget) = lock.withLock { (state == .active, captureClock, plan) }
+        guard active, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         var timestamp = CACurrentMediaTime()
-        if let clock = lock.withLock({ captureClock }) {
+        if let clock {
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
             let seconds = CMSyncConvertTime(pts, from: clock, to: CMClockGetHostTimeClock()).seconds
             if seconds.isFinite { timestamp = min(timestamp, seconds) }
         }
         guard CACurrentMediaTime() - timestamp < 0.25 else { return }
+        let work = scheduler.work(at: timestamp, plan: budget)
+        guard work != .skip else { return }
         autoreleasepool {
             do {
-                let frame = try analyzer.analyze(buffer, at: timestamp)
+                let frame = try analyzer.analyze(buffer, at: timestamp, drawPreview: work == .trackAndDraw)
                 deliver(frame)
             } catch {
                 fail("No se pudo analizar la imagen de la cámara. Vuelve a iniciar la vista previa.")
@@ -216,18 +231,26 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
 /// Input is the unmirrored, upright video output of a built-in Mac camera.
 /// Keep the preview and landmarks paired from the very same pixel buffer.
 final class HandAnalyzer {
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private lazy var context = CIContext(options: [.cacheIntermediates: false])
     private let request = VNDetectHumanHandPoseRequest()
     private enum AnalysisError: Error { case previewUnavailable }
 
     init() { request.maximumHandCount = 2 }
 
-    func analyze(_ buffer: CVPixelBuffer, at timestamp: TimeInterval) throws -> CameraFrame {
+    func analyze(_ buffer: CVPixelBuffer, at timestamp: TimeInterval, drawPreview: Bool = true) throws -> CameraFrame {
         try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request])
         let observations = request.results ?? []
-        let mirror = CIImage(cvPixelBuffer: buffer).oriented(.upMirrored)
-        guard let image = context.createCGImage(mirror, from: mirror.extent) else {
-            throw AnalysisError.previewUnavailable
+        let width = Double(CVPixelBufferGetWidth(buffer))
+        let height = Double(CVPixelBufferGetHeight(buffer))
+        // Hidden controls still use the full Vision pose. They need no CGImage,
+        // CIContext allocation or SwiftUI viewfinder publication.
+        var image: CGImage?
+        if drawPreview {
+            let mirror = CIImage(cvPixelBuffer: buffer).oriented(.upMirrored)
+            let scale = min(1, 960 / width)
+            let preview = mirror.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            image = context.createCGImage(preview, from: preview.extent)
+            if image == nil { throw AnalysisError.previewUnavailable }
         }
         var pose: HandPose?
         if observations.count == 1 {
@@ -238,7 +261,7 @@ final class HandAnalyzer {
                 points[joint] = Self.previewPoint(point.location, confidence: point.confidence)
             }
             if !points.isEmpty {
-                pose = HandPose(points: points, aspectRatio: Double(image.width) / Double(image.height))
+                pose = HandPose(points: points, aspectRatio: width / height)
             }
         }
         return CameraFrame(image: image, pose: pose, multipleHands: observations.count > 1, timestamp: timestamp)

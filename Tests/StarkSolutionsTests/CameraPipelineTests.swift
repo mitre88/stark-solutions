@@ -25,15 +25,20 @@ final class CameraPipelineTests: XCTestCase {
         }
         CVPixelBufferUnlockBaseAddress(buffer, [])
 
-        let frame = try HandAnalyzer().analyze(buffer, at: 1.25)
+        let analyzer = HandAnalyzer()
+        let hidden = try analyzer.analyze(buffer, at: 1.2, drawPreview: false)
+        XCTAssertNil(hidden.image)
+        XCTAssertEqual(hidden.timestamp, 1.2)
+        let frame = try analyzer.analyze(buffer, at: 1.25)
+        let image = try XCTUnwrap(frame.image)
         XCTAssertNil(frame.pose)
         XCTAssertFalse(frame.multipleHands)
         XCTAssertEqual(frame.timestamp, 1.25)
-        XCTAssertEqual(frame.image.width, width)
-        XCTAssertEqual(frame.image.height, height)
+        XCTAssertEqual(image.width, width)
+        XCTAssertEqual(image.height, height)
         let point = try XCTUnwrap(HandAnalyzer.previewPoint(CGPoint(x: 0.25, y: 0.75), confidence: 0.9))
         XCTAssertEqual(point, CGPoint(x: 0.75, y: 0.25))
-        let preview = NSBitmapImageRep(cgImage: frame.image)
+        let preview = NSBitmapImageRep(cgImage: image)
         let color = try XCTUnwrap(preview.colorAt(x: Int(point.x * CGFloat(width)), y: Int(point.y * CGFloat(height)))?
             .usingColorSpace(.sRGB))
         XCTAssertGreaterThan(color.redComponent, 0.95)
@@ -59,5 +64,19 @@ final class CameraPipelineTests: XCTestCase {
         XCTAssertNotNil(one.pose)
         XCTAssertNil(two.pose)
         XCTAssertTrue(two.multipleHands)
+    }
+
+    func testPreviewUsesReducedResolutionAndRetainsAspectRatio() throws {
+        var result: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, nil, &result)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let buffer = try XCTUnwrap(result)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer)!, 0, CVPixelBufferGetBytesPerRow(buffer) * 720)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let frame = try HandAnalyzer().analyze(buffer, at: 2.0)
+        XCTAssertEqual(frame.image?.width, 960)
+        XCTAssertEqual(frame.image?.height, 540)
+        XCTAssertNil(frame.pose)
     }
 }

@@ -170,4 +170,209 @@ final class SessionControllerTests: XCTestCase {
         let retry = startControl(output)
         XCTAssertFalse(retry.controlling)
     }
+
+    @MainActor
+    func testPreviewSlowsWhenIdleAndTerminatesAfterOneMinute() async {
+        let output = TestOutput()
+        let session = preview(output)
+        session.receive(frame(1.65, empty: true), now: 1.66)
+        XCTAssertTrue(session.waitingForHand)
+        XCTAssertEqual(session.plan.analysisFPS, 10)
+        session.receive(frame(1.77), now: 1.79)
+        XCTAssertFalse(session.waitingForHand)
+        XCTAssertEqual(session.plan.analysisFPS, 24)
+        for time in stride(from: 2.0, through: 62.0, by: 0.5) {
+            session.receive(frame(time, empty: true), now: time)
+            session.check(at: time)
+        }
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertEqual(session.plan, .off)
+        XCTAssertNil(session.viewfinder.frame)
+        XCTAssertNil(session.metrics)
+        XCTAssertTrue(output.commands.isEmpty)
+    }
+
+    @MainActor
+    func testCoveringPreviewStopsCaptureAndNeverRestartsByItself() async {
+        let session = preview(TestOutput())
+        session.setVisibility(.behind)
+        XCTAssertEqual(session.plan.analysisFPS, 12)
+        session.setVisibility(.hidden)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.viewfinder.frame)
+        session.setVisibility(.front)
+        session.receive(frame(0.15), now: 0.16)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.viewfinder.frame)
+    }
+
+    @MainActor
+    func testHiddenControlTracksWithoutImagesAndStopsOnPause() async {
+        let output = TestOutput()
+        let session = startControl(output)
+        session.setVisibility(.hidden)
+        XCTAssertNil(session.viewfinder.frame)
+        let count = output.commands.count
+        for t in [0.97, 1.08, 1.20] {
+            // Even a preview frame already in flight must be discarded.
+            session.receive(frame(t, pinch: t < 1.20), now: t)
+        }
+        XCTAssertEqual(Array(output.commands.dropFirst(count)), [.click])
+        XCTAssertNil(session.viewfinder.frame)
+        XCTAssertEqual(session.plan.previewFPS, 0)
+        session.setVisibility(.front)
+        session.receive(frame(1.25), now: 1.26)
+        XCTAssertNotNil(session.viewfinder.frame)
+        session.setVisibility(.hidden)
+        session.pause()
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(output.stop)
+    }
+
+    @MainActor
+    func testHiddenControlDisarmsForSafetyEventsAndNeverRestoresAPreview() async {
+        for cause in ["permission", "multiple", "gap", "disabled", "temperature", "lost"] {
+            let output = TestOutput()
+            let session = startControl(output)
+            session.setVisibility(.hidden)
+            switch cause {
+            case "multiple": session.receive(frame(0.95, multiple: true), now: 0.99)
+            case "gap": session.receive(frame(1.55), now: 1.56)
+            case "disabled": session.setHiddenControl(false)
+            case "temperature": session.updateEnergy(.critical)
+            case "permission":
+                output.isAuthorized = false
+                session.check(at: 0.97)
+            default:
+                for t in stride(from: 1.0, through: 6.2, by: 0.2) {
+                    session.receive(frame(t, empty: true), now: t)
+                    session.check(at: t)
+                }
+            }
+            XCTAssertEqual(session.mode, .off, cause)
+            XCTAssertEqual(session.plan, .off, cause)
+            XCTAssertNil(session.viewfinder.frame, cause)
+            XCTAssertNil(output.stop, cause)
+        }
+    }
+
+    @MainActor
+    func testChangingProfileOrThermalStateDoesNotArmControl() async {
+        let output = TestOutput()
+        let session = preview(output)
+        session.selectProfile(.responsive)
+        XCTAssertEqual(session.plan.analysisFPS, 30)
+        session.updateEnergy(.lowPower)
+        XCTAssertEqual(session.plan.analysisFPS, 15)
+        session.updateEnergy(.hot)
+        XCTAssertEqual(session.plan.analysisFPS, 12)
+        session.updateEnergy(.critical)
+        session.updateEnergy(.normal)
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertEqual(output.requests, 0)
+        XCTAssertTrue(output.commands.isEmpty)
+    }
+
+    @MainActor
+    func testOnlyPreferencesSurviveANewSession() async throws {
+        let name = "StarkTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let output = TestOutput()
+        let old = SessionController(driver: output, shortcut: output, preferences: defaults)
+        old.selectProfile(.saver)
+        old.setHiddenControl(false)
+        old.startPreview(at: 0)
+        old.receive(frame(0.1), now: 0.1)
+        old.toggleControl(now: 0.12)
+        XCTAssertTrue(old.controlling)
+        old.setVisibility(.hidden)
+        XCTAssertEqual(old.mode, .off)
+        let new = SessionController(driver: output, shortcut: output, preferences: defaults)
+        XCTAssertEqual(new.profile, .saver)
+        XCTAssertFalse(new.allowHiddenControl)
+        XCTAssertEqual(new.mode, .off)
+        XCTAssertNil(new.viewfinder.frame)
+    }
+
+    @MainActor
+    func testPartialLandmarksCannotKeepHiddenControlArmed() async {
+        let output = TestOutput()
+        let session = startControl(output)
+        session.setVisibility(.hidden)
+        let uncertain = HandPose(points: [.indexTip: CGPoint(x: 0.5, y: 0.3)])
+        for t in stride(from: 1.0, through: 6.0, by: 0.1) {
+            session.receive(CameraFrame(image: nil, pose: uncertain, multipleHands: false, timestamp: t), now: t)
+            session.check(at: t)
+        }
+        XCTAssertEqual(session.mode, .off)
+        XCTAssertNil(session.metrics)
+        XCTAssertEqual(output.commands.count, 1)
+    }
+
+    @MainActor
+    func testNoPreviewOrMetricsAreRetainedWhileCovered() async {
+        let session = startControl(TestOutput())
+        for index in 0..<35 {
+            let time = 1 + Double(index) / 24
+            session.receive(frame(time), now: time + 0.03)
+        }
+        XCTAssertNotNil(session.metrics)
+        session.setVisibility(.hidden)
+        for index in 0..<35 {
+            let time = 2.5 + Double(index) / 20
+            session.receive(frame(time), now: time + 0.03)
+        }
+        XCTAssertTrue(session.controlling)
+        XCTAssertNil(session.metrics)
+        XCTAssertNil(session.viewfinder.frame)
+        session.stop()
+    }
+
+    @MainActor
+    func testCameraCadencePreservesPointClickDragAndZoomAcrossBudgets() async throws {
+        // Feed one 30 Hz timeline through the production scheduler. Neither a
+        // reduced frame rate nor an invisible preview should change the actions.
+        for profile in PerformanceProfile.allCases {
+            for (visibility, limit) in [(WindowVisibility.front, EnergyLimit.normal),
+                                        (.hidden, .normal), (.hidden, .hot)] {
+                let context = "\(profile) / \(visibility) / \(limit)"
+                let output = TestOutput()
+                let session = preview(output)
+                session.selectProfile(profile)
+                session.updateEnergy(limit)
+                session.toggleControl(now: 0.11)
+                session.setVisibility(visibility)
+                var scheduler = FrameScheduler()
+                for index in 0..<120 {
+                    let time = 0.15 + Double(index) / 30
+                    let work = scheduler.work(at: time, plan: session.plan)
+                    guard work != .skip else { continue }
+                    let click = (32..<39).contains(index)
+                    let drag = (54..<73).contains(index)
+                    let zoom = index >= 83
+                    let closed = click || drag || (zoom && !(96..<106).contains(index))
+                    var joints = try XCTUnwrap(frame(time, pinch: closed).pose).points
+                    if zoom {
+                        for finger in [Joint.middleTip, .ringTip, .littleTip] {
+                            joints[finger]?.y = 0.29
+                        }
+                    }
+                    let input = CameraFrame(image: work == .trackAndDraw ? image : nil,
+                                            pose: HandPose(points: joints), multipleHands: false, timestamp: time)
+                    session.receive(input, now: time + 0.02)
+                    session.check(at: time + 0.02)
+                }
+                XCTAssertTrue(session.controlling, context)
+                let actions = output.commands.filter { command in
+                    if case .move = command { return false }
+                    return true
+                }
+                XCTAssertEqual(actions, [.click, .dragStart, .dragEnd, .zoomIn, .zoomOut], context)
+                XCTAssertEqual(session.viewfinder.frame == nil, visibility == .hidden, context)
+                XCTAssertFalse(output.holding, context)
+                session.stop()
+            }
+        }
+    }
 }

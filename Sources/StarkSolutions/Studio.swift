@@ -1,67 +1,21 @@
 import SwiftUI
-import StarkCore
-
-enum Guide: String, CaseIterable {
-    case pointer = "Mover puntero"
-    case click = "Hacer clic"
-    case drag = "Arrastrar"
-    case scroll = "Desplazar"
-    case zoom = "Acercar y alejar"
-    case swipe = "Atrás y adelante"
-
-    var symbol: String {
-        switch self {
-        case .pointer: return "cursorarrow"
-        case .click: return "cursorarrow.click"
-        case .drag: return "hand.draw"
-        case .scroll: return "arrow.up.and.down.and.arrow.left.and.right"
-        case .zoom: return "plus.magnifyingglass"
-        case .swipe: return "arrow.left.and.right"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .pointer: return "Extiende solo el índice"
-        case .click: return "Pinza breve al apuntar"
-        case .drag: return "Mantén la pinza y mueve"
-        case .scroll: return "Mueve dos dedos en V"
-        case .zoom: return "Forma una O y abre o cierra"
-        case .swipe: return "Desliza tres dedos"
-        }
-    }
-
-    var instruction: String {
-        switch self {
-        case .pointer: return "Apunta con el índice, dobla los otros dedos y separa el pulgar. Mueve la mano sin sacar la muñeca del encuadre."
-        case .click: return "Primero apunta al objetivo. Junta el índice y el pulgar un instante y sepáralos sin mover la palma."
-        case .drag: return "Apunta, junta el pulgar y el índice y espera medio segundo. Mueve la mano y abre la pinza para soltar."
-        case .scroll: return "Extiende el índice y el medio en V. Mueve la mano hacia arriba, abajo o a los lados para desplazar el contenido."
-        case .zoom: return "Junta el índice y el pulgar con los otros tres dedos extendidos. Abre la pinza para ampliar y ciérrala para reducir."
-        case .swipe: return "Extiende índice, medio y anular. Espera un instante y desliza a la derecha para volver o a la izquierda para avanzar."
-        }
-    }
-
-    init?(_ gesture: StarkCore.Gesture) {
-        switch gesture {
-        case .idle: return nil
-        case .pointing: self = .pointer
-        case .pinching: self = .click
-        case .dragging: self = .drag
-        case .scrolling: self = .scroll
-        case .zooming: self = .zoom
-        case .swiping: self = .swipe
-        }
-    }
-}
 
 struct Studio: View {
     @ObservedObject var session: SessionController
-    @State private var selected = Guide.zoom
+    @State private var selected: Guide
+    @State private var step: Int
+    @State private var performance: Bool
+
+    init(session: SessionController, guide: Guide = .zoom, step: Int = 0, performance: Bool = false) {
+        self.session = session
+        _selected = State(initialValue: guide)
+        _step = State(initialValue: step)
+        _performance = State(initialValue: performance)
+    }
 
     private var active: Guide { Guide(session.gesture) ?? selected }
     private var status: String {
-        if session.testingCamera { return "Prueba de cámara · 10 s" }
+        if session.testingCamera { return "Prueba de 10 s" }
         switch session.mode {
         case .off: return "Cámara apagada"
         case .starting: return "Iniciando cámara"
@@ -72,6 +26,7 @@ struct Studio: View {
 
     private var reading: String {
         if session.tracking == .multiple { return "Muestra solo una mano" }
+        if session.tracking == .incomplete { return "Muestra los dedos y la muñeca" }
         if let feedback = session.feedback { return feedback }
         if let guide = Guide(session.gesture) { return guide.rawValue }
         return session.tracking == .empty ? "Muestra una mano" : "Mano en reposo"
@@ -80,156 +35,301 @@ struct Studio: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
-            HStack(alignment: .top, spacing: 24) {
-                VStack(alignment: .leading, spacing: 16) {
-                    ZStack(alignment: .bottomLeading) {
-                        HandOverlay(viewfinder: session.viewfinder, loading: session.mode == .starting, guide: active)
-                        if session.running {
-                            HStack {
-                                Text(reading).fontWeight(.semibold)
-                                Spacer()
-                                if session.fps > 0 {
-                                    Text("\(session.fps) fps").monospacedDigit()
-                                }
-                            }
-                            .padding(12)
-                            .background(.black.opacity(0.70), in: RoundedRectangle(cornerRadius: 10))
-                            .padding(10)
-                        }
+            Hairline()
+            HStack(spacing: 0) {
+                sidebar
+                Rectangle().fill(Color.dividerLine).frame(width: 1)
+                Group {
+                    if performance {
+                        PerformancePanel(session: session)
+                    } else {
+                        lesson
                     }
-                    .frame(width: 592, height: 333)
-                    help
                 }
-                .frame(width: 592)
-                gestures
+                .padding(.horizontal, 30)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(24)
-            Divider()
+            Hairline()
             footer
         }
-        .frame(width: 950)
-        .background(Color.ink)
-        .foregroundStyle(.white)
-        .tint(.signal)
-        .preferredColorScheme(.dark)
+        .frame(minWidth: 930, idealWidth: 1056, maxWidth: 1300,
+               minHeight: 632, idealHeight: 704, maxHeight: 870)
+        .background(.white)
+        .foregroundStyle(Color.ink)
+        .tint(.accentBlue)
+        .preferredColorScheme(.light)
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 11) {
             Image(systemName: "hand.pinch.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(Color.signal)
-            Text("Stark Solutions").font(.system(size: 21, weight: .semibold))
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 32, height: 32)
+                .foregroundStyle(.white)
+                .background(Color.accentBlue.gradient, in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            Text("Stark Solutions").font(.system(size: 19, weight: .semibold))
             Spacer()
-            Circle().fill(session.controlling ? Color.orange : (session.running ? .signal : .quiet))
-                .frame(width: 8, height: 8)
-            Text(status).fontWeight(.medium)
+            if session.controlling {
+                Label("Detener con ⌃⌥Esc", systemImage: "stop.circle")
+                    .foregroundStyle(Color.alertInk)
+                    .help("Control + Opción + Escape detiene el control y apaga la cámara.")
+            }
+            Label(status, systemImage: session.controlling ? "hand.raised.fill" :
+                  (session.mode == .off ? "video.slash" : "video.fill"))
+                .font(.system(size: 13, weight: .medium))
+                .padding(.vertical, 7).padding(.horizontal, 12)
+                .foregroundStyle(session.running ? Color.strongBlue : .secondaryInk)
+                .background(session.running ? Color.powder : .panel, in: Capsule())
         }
-        .padding(.leading, 90)
-        .padding(.trailing, 26)
-        .frame(height: 70)
+        .padding(.leading, 88)
+        .padding(.trailing, 25)
+        .frame(height: 64)
     }
 
-    private var gestures: some View {
+    private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Guía de gestos").font(.title2.weight(.semibold))
-                Spacer()
-                if !session.running {
-                    Text("Elige uno").font(.callout).foregroundStyle(Color.quiet)
-                }
-            }
-            .padding(.bottom, 6)
+            Text("Guía de gestos")
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.leading, 12).padding(.top, 9).padding(.bottom, 9)
             ForEach(Guide.allCases, id: \.self) { guide in
-                Button {
+                SidebarItem(title: guide.rawValue, detail: guide.detail, symbol: guide.symbol,
+                            selected: !performance && active == guide) {
                     selected = guide
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: guide.symbol)
-                            .font(.system(size: 18, weight: .medium))
-                            .frame(width: 28)
-                            .foregroundStyle(active == guide ? Color.signal : .quiet)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(guide.rawValue).font(.system(size: 14, weight: .semibold))
-                            Text(guide.detail).font(.system(size: 12)).foregroundStyle(Color.quiet)
-                        }
-                        Spacer(minLength: 0)
-                        if active == guide {
-                            Circle().fill(Color.signal).frame(width: 6, height: 6)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 62)
-                    .background(active == guide ? Color.signal.opacity(0.10) : .clear,
-                                in: RoundedRectangle(cornerRadius: 11))
-                    .contentShape(Rectangle())
+                    session.dismissNotice()
+                    step = 0
+                    performance = false
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active == guide ? .isSelected : [])
-                .help(guide.instruction)
             }
+            Spacer(minLength: 6)
+            Hairline().padding(.horizontal, 10).padding(.bottom, 6)
+            SidebarItem(title: "Rendimiento", detail: session.profile.name,
+                        symbol: "speedometer", selected: performance) {
+                performance.toggle()
+            }
+            .keyboardShortcut(",", modifiers: .command)
         }
+        .padding(14)
+        .frame(width: 274)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.panel)
     }
 
-    private var help: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let notice = session.notice {
-                Text(notice).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                if session.settings != nil {
-                    Button("Abrir Ajustes del Sistema") { session.showSettings() }
-                        .buttonStyle(.link)
+    private var lesson: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Text(active.rawValue)
+                    .font(.system(size: 25, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 5)
+                ForEach(active.shortcuts, id: \.self) { combination in
+                    Text(combination)
+                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        .padding(.vertical, 4).padding(.horizontal, 8)
+                        .foregroundStyle(Color.secondaryInk)
+                        .background(Color.panel, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay { RoundedRectangle(cornerRadius: 6).stroke(Color.dividerLine) }
+                        .help("Atajos de la app activa. La compatibilidad depende de la distribución del teclado.")
                 }
+            }
+            .padding(.bottom, 17)
+
+            ZStack(alignment: .bottomLeading) {
+                if session.mode == .off {
+                    GestureDiagram(guide: selected, step: step)
+                } else {
+                    HandOverlay(viewfinder: session.viewfinder, loading: session.mode == .starting)
+                    if session.running {
+                        HStack(spacing: 10) {
+                            Image(systemName: "viewfinder")
+                            Text(reading).fontWeight(.semibold)
+                            Spacer()
+                            if let metrics = session.metrics {
+                                Text("\(metrics.frames.framesPerSecond) fps")
+                                Text("·").accessibilityHidden(true)
+                                Text("\(metrics.frames.latencyMS) ms")
+                            }
+                        }
+                        .font(.system(size: 13)).monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(12)
+                        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(12)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).stroke(Color.accentBlue.opacity(0.12)) }
+            .layoutPriority(-1)
+
+            if session.notice != nil {
+                Notice(session: session)
+                    .frame(maxWidth: .infinity, minHeight: 106, alignment: .leading)
             } else {
-                Text(active.rawValue).font(.system(size: 16, weight: .semibold))
-                Text(active.instruction)
-                    .foregroundStyle(Color.quiet)
-                    .font(.system(size: 14)).lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+                StepGuide(guide: active, step: $step)
+                    .padding(.top, 18)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
+        .onChange(of: active) { _, _ in step = 0 }
     }
 
     private var footer: some View {
         HStack(spacing: 12) {
-            if session.controlling {
-                Label("Detener todo con ⌃⌥Esc", systemImage: "stop.circle")
-                    .foregroundStyle(.orange)
-                    .help("Control + Opción + Escape")
-            } else {
-                Label("Procesamiento local · Sin grabación", systemImage: "lock")
-                    .foregroundStyle(Color.quiet)
+            Image(systemName: "lock.shield")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(Color.accentBlue)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Procesamiento local").font(.system(size: 13, weight: .semibold))
+                Text("El video no se guarda ni se envía.")
+                    .font(.system(size: 12)).foregroundStyle(Color.secondaryInk)
             }
             Spacer()
-            Button { session.mode == .off ? session.start() : session.stop() } label: {
+            if session.mode == .off {
+                Button {
+                    session.runCameraCheck()
+                } label: {
+                    Label("Probar 10 s", systemImage: "timer")
+                }
+                .buttonStyle(StudioButton())
+                .help("Prueba de cámara con apagado automático y sin control del sistema.")
+            }
+            Button {
+                if session.mode == .off { session.start() } else { session.stop() }
+            } label: {
                 Label(session.mode == .off ? "Iniciar cámara" : "Apagar cámara",
-                      systemImage: session.mode == .off ? "video" : "video.slash")
+                      systemImage: session.mode == .off ? "video.fill" : "video.slash")
             }
-            .buttonStyle(ActionStyle(prominent: session.mode == .off))
-            Button { session.toggleControl() } label: {
-                Label(session.controlling ? "Pausar control" : "Activar control",
-                      systemImage: session.controlling ? "pause.fill" : "hand.raised")
+            .buttonStyle(StudioButton(primary: session.mode == .off))
+            if session.running && !session.testingCamera {
+                Button { session.toggleControl() } label: {
+                    Label(session.controlling ? "Pausar control" : "Activar control",
+                          systemImage: session.controlling ? "pause.fill" : "hand.raised.fill")
+                }
+                .buttonStyle(StudioButton(primary: true))
+                .disabled(session.tracking == .multiple && !session.controlling)
+                .help("El control requiere permiso de Accesibilidad.")
             }
-            .buttonStyle(ActionStyle(prominent: session.running))
-            .disabled(session.testingCamera || !session.running || session.tracking == .multiple)
         }
-        .padding(.horizontal, 24)
-        .frame(height: 84)
+        .padding(.horizontal, 26)
+        .frame(height: 78)
     }
 }
 
-private struct ActionStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    var prominent: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(prominent ? Color.ink : .white)
-            .padding(.horizontal, 18)
-            .frame(height: 42)
-            .background(prominent ? Color.signal : Color.white.opacity(0.10),
+private struct SidebarItem: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(selected ? Color.white : .secondaryInk)
+                    .frame(width: 26)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 14, weight: .semibold))
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(selected ? Color.white : .secondaryInk)
+                }
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 52, idealHeight: 62, maxHeight: 67)
+            .foregroundStyle(selected ? Color.white : .ink)
+            .background(selected ? Color.accentBlue : (hovered ? Color.dividerLine : Color.clear),
                         in: RoundedRectangle(cornerRadius: 11))
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct StepGuide: View {
+    let guide: Guide
+    @Binding var step: Int
+
+    var body: some View {
+        let steps = guide.steps
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ForEach(steps.indices, id: \.self) { index in
+                    if index > 0 { Hairline().frame(maxWidth: 88) }
+                    Button { step = index } label: {
+                        HStack(spacing: 8) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .frame(width: 26, height: 26)
+                                .foregroundStyle(index == step ? Color.white : .secondaryInk)
+                                .background(index == step ? Color.accentBlue : .panel, in: Circle())
+                            Text(steps[index].title).font(.system(size: 14, weight: .semibold))
+                        }
+                        .foregroundStyle(index == step ? Color.strongBlue : .secondaryInk)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .fixedSize()
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Paso \(index + 1) de 3. \(steps[index].title)")
+                    .accessibilityAddTraits(index == step ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+                Button { step = (step + 1) % steps.count } label: {
+                    Image(systemName: step == 2 ? "arrow.counterclockwise" : "arrow.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.strongBlue)
+                        .frame(width: 32, height: 32)
+                        .background(Color.powder, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(step == 2 ? "Volver al primer paso" : "Paso siguiente")
+                .help(step == 2 ? "Volver al primer paso" : "Paso siguiente")
+            }
+            Text(steps[step].text)
+                .font(.system(size: 15)).lineSpacing(3)
+                .foregroundStyle(Color.secondaryInk)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct Notice: View {
+    @ObservedObject var session: SessionController
+
+    var body: some View {
+        if let text = session.notice {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Label(text, systemImage: session.settings == nil ? "info.circle" : "lock.circle")
+                        .foregroundStyle(session.settings == nil ? Color.ink : .alertInk)
+                        .font(.system(size: 14, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { session.dismissNotice() } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cerrar aviso")
+                }
+                if session.settings != nil {
+                    Button("Abrir Ajustes del Sistema") { session.showSettings() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.strongBlue).fontWeight(.semibold)
+                }
+            }
+        }
     }
 }

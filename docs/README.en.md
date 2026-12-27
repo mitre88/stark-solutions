@@ -19,9 +19,11 @@ open 'dist/Stark Solutions.app'
 
 This builds a locally signed app for the current architecture. Move it to Applications first if you plan to keep it there. Launch the bundle so that macOS can read its camera usage description. Rebuilding the app may require renewed permission.
 
+If the project is in an iCloud-synced folder and signature verification fails, choose a local destination. Run `./scripts/build-app.sh ~/Applications` followed by `open "$HOME/Applications/Stark Solutions.app"`.
+
 ## First session
 
-1. Select a gesture in the side panel to see a diagram. Choose **Iniciar cámara** and allow camera access. Use front lighting, show one hand, and keep your wrist in frame.
+1. Select a gesture on the left and click each of its three steps to inspect the hand position. Choose **Iniciar cámara** and allow camera access. Use front lighting, show one hand, and keep your wrist in frame.
 2. Practice in **Solo vista previa**. Check the mirrored dots and the gesture label. The system pointer should stay still.
 3. Choose **Activar control**. Allow Stark Solutions in System Settings → Privacy & Security → Accessibility. Return and click **Activar control** again. Start in a blank document.
 4. Select **Pausar control** to keep the preview, or **Apagar cámara** to end the session. While controlling the Mac, press **Control + Option + Escape** to shut off both camera and control in any app. The hand menu has stop and quit actions.
@@ -39,4 +41,14 @@ Zoom and navigation use application shortcuts (⌘+ or ⌘=, ⌘−, ⌘[ and �
 
 When detection drops, the app cancels the gesture and attempts to release any drag. Two hands, delayed video, revoked permissions or five seconds without a hand pause control. Activation requires an explicit click.
 
-See [hardware checks and troubleshooting](verification.md), [architecture](architecture.md) and [privacy reporting](../SECURITY.md). Contributions and issue reports are welcome in English or Spanish. Keep real photos and video out of reports.
+## Performance and privacy
+
+Select **Rendimiento** or press **⌘,**. The panel reports analysis rate, median capture-to-app latency, process CPU and peak resident memory. **Probar 10 s** runs a timed camera check with control disabled. The last summary stays in memory until you start another session.
+
+The default **Equilibrado** profile targets up to 24 fps when visible and 20 fps when controlling with the window hidden. **Ahorro** limits both to 15 fps. **Fluido** allows 30 and 24 fps respectively. Low Power Mode and thermal pressure take precedence.
+
+- Covering the entire window, hiding the app or minimizing it stops preview-only capture. Without a complete hand, a visible preview slows after 1.5 seconds and turns off after a minute.
+- While controlling another app, hidden tracking keeps the camera on but skips image rendering. Turn off **Mantener el control al ocultar la ventana** to stop capture and control whenever the window is hidden. A background safety pause also stops the camera.
+- Closing the window ends the session and releases its timer. Showing it again never arms control. Quit with ⌘Q to exit the menu bar process.
+
+See [measurements and methodology](performance.md), [hardware checks and troubleshooting](verification.md), [architecture](architecture.md) and [privacy reporting](../SECURITY.md). Contributions and issue reports are welcome in English or Spanish. Keep real photos and video out of reports.

@@ -154,6 +154,11 @@ public struct GestureEngine {
     }
 }
 
+public extension HandPose {
+    /// A few visible fingertips cannot keep an unattended session armed.
+    var isTrackable: Bool { Sample(self) != nil }
+}
+
 private struct Sample {
     let aspect: Double
     let palm: Double
