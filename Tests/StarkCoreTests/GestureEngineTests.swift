@@ -119,6 +119,29 @@ final class GestureEngineTests: XCTestCase {
             XCTAssertEqual(engine.update(release, at: 0.56), [])
             XCTAssertEqual(engine.gesture, .idle)
         }
+        settle(pose(), at: 1)
+        _ = engine.update(pose(gap: 0.16), at: 1.16)
+        _ = engine.update(pose(gap: 0.16), at: 1.22)
+        XCTAssertEqual(engine.update(pose(x: 0.04), at: 1.27), [])
+        settle(pose(), at: 2)
+        _ = engine.update(pose(gap: 0.16), at: 2.16)
+        _ = engine.update(pose(gap: 0.16), at: 2.22)
+        XCTAssertEqual(engine.update(pose(), at: 2.22 + 4.0 / 30), [])
+    }
+
+    func testQuickSecondPinchKeepsPointingWithoutNewDwellOrCursorJump() {
+        settle(pose())
+        let closed = pose(gap: 0.16)
+        _ = engine.update(closed, at: 0.15)
+        _ = engine.update(closed, at: 0.20)
+        XCTAssertEqual(engine.update(pose(gap: 0.45), at: 0.25), [.click])
+        XCTAssertEqual(engine.update(pose(gap: 0.45, x: 0.006), at: 0.30), [])
+        XCTAssertEqual(engine.update(closed, at: 0.35), [])
+        XCTAssertEqual(engine.update(closed, at: 0.40), [])
+        XCTAssertEqual(engine.update(pose(), at: 0.45), [.click])
+        // A single-frame pinch following the second release is still noise.
+        XCTAssertEqual(engine.update(closed, at: 0.50), [])
+        XCTAssertEqual(engine.update(pose(), at: 0.55), [])
     }
 
     func testDragFollowsPalmReleasesOnceAndNeverClicks() {

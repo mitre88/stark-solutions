@@ -231,9 +231,12 @@ final class MacEventDriver {
         if let historyArrow, shortcut.flags != .maskCommand {
             switch frontmost() {
             case "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
+                 "com.google.Chrome.canary", "com.google.Chrome.beta", "org.chromium.Chromium",
                  "com.microsoft.edgemac", "com.brave.Browser", "org.mozilla.firefox", "company.thebrowser.Browser":
                 return chord(historyArrow, .maskCommand)
-            default: break
+            // An editor might bind modified brackets to edits. Don't send
+            // those chords, or guess the target's history keys.
+            default: return false
             }
         }
         return chord(shortcut.key, shortcut.flags)

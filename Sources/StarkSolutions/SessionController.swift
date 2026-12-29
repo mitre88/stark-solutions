@@ -565,7 +565,11 @@ final class SessionController: ObservableObject {
                 lastSpecial = time
             }
             if controlling && page.canControl && !testingCamera && !driver.send(command) {
-                pause("No se pudo enviar la acción. Revisa Accesibilidad y la distribución del teclado.")
+                if (command == .back || command == .forward) && driver.isAuthorized {
+                    pause("Navegación en pausa. No hay un atajo compatible con esta app y el teclado actual.")
+                } else {
+                    pause("No se pudo enviar la acción. Revisa Accesibilidad y la distribución del teclado.")
+                }
                 return
             }
             if controlling { lastAction = time }

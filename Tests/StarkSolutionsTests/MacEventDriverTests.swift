@@ -115,8 +115,12 @@ final class MacEventDriverTests: XCTestCase {
         target = "com.google.Chrome"
         check(.forward, key: kVK_RightArrow, modifiers: .maskCommand)
         check(.zoomIn, key: 30, modifiers: flags)
-        target = "com.apple.finder"
-        check(.back, key: 39, modifiers: flags)
+        for app in ["com.apple.finder", "com.apple.dt.Xcode", "org.example.unknown"] {
+            target = app
+            events.removeAll()
+            XCTAssertFalse(driver.send(.back))
+            XCTAssertTrue(events.isEmpty)
+        }
         flags = .maskCommand
         target = "com.apple.Safari"
         check(.forward, key: 42, modifiers: flags)

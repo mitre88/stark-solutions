@@ -44,7 +44,9 @@ Si guardas el repositorio en iCloud, elige una carpeta local para la app. Ejecut
 | Zoom | Forma una O con índice y pulgar, con los otros tres dedos extendidos. Espera un instante. Abre la pinza para ampliar y ciérrala para reducir. |
 | Volver o avanzar | Extiende índice, medio y anular. Tras una pausa breve, desliza a la derecha para volver o a la izquierda para avanzar. Cambia de postura antes de repetir. |
 
-El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. En navegadores como Safari y Chrome, si los corchetes requieren Mayúsculas u Opción, Stark usa ⌘← y ⌘→. La respuesta depende de la app, el teclado y el foco. Prueba fuera de un campo de texto. La frecuencia del zoom responde al recorrido de los dedos. Algunas apps solo admiten la ampliación continua del trackpad y pueden ignorar estos atajos.
+El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La frecuencia del zoom responde al recorrido de los dedos. Algunas apps solo admiten la ampliación continua del trackpad y pueden ignorar estos atajos.
+
+La navegación usa ⌘[ y ⌘]. Si los corchetes requieren Mayúsculas u Opción, Stark usa ⌘← y ⌘→ en navegadores compatibles como Safari y Chrome. Si se necesitan esos modificadores y Stark no reconoce el navegador, pausa el control sin enviar el atajo. Prueba fuera de un campo de texto.
 
 ## Laboratorio
 

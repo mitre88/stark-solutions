@@ -117,7 +117,7 @@ final class SessionControllerTests: XCTestCase {
 
     @MainActor
     func testLossAndShutdownReleaseExactlyOnceMidDrag() async {
-        for event in ["timeout", "multiple", "pause", "shortcut", "permission", "empty"] {
+        for event in ["timeout", "multiple", "pause", "shortcut", "permission", "app", "empty"] {
             let output = TestOutput()
             let session = startControl(output)
             for time in [0.95, 1.06, 1.22, 1.33] {
@@ -128,6 +128,7 @@ final class SessionControllerTests: XCTestCase {
             case "timeout": session.check(at: 1.65)
             case "multiple": session.receive(frame(1.40, multiple: true), now: 1.41)
             case "pause": session.pause()
+            case "app": session.changeTarget("org.example.other", at: 1.40)
             case "shortcut": output.stop?()
             case "permission":
                 output.isAuthorized = false
@@ -135,7 +136,7 @@ final class SessionControllerTests: XCTestCase {
             default: session.receive(frame(1.40, empty: true), now: 1.41)
             }
             XCTAssertFalse(output.holding, event)
-            if event != "empty" { XCTAssertFalse(session.controlling, event) }
+            XCTAssertEqual(session.controlling, event == "empty" || event == "app", event)
             session.stop()
             XCTAssertEqual(output.commands.filter { $0 == .dragEnd }.count, 1, event)
         }
@@ -582,6 +583,91 @@ extension SessionControllerTests {
         XCTAssertEqual(output.commands.filter { $0 == .system(.nextSlide) }.count, 1)
         session.changeTarget(nil, at: 2.30)
         XCTAssertNil(session.activeProfile)
+    }
+
+    @MainActor
+    func testNTSCFramesThroughThermalBudgetDoNotLoseA345msPinch() {
+        let plan = CapturePlan.resolve(profile: .balanced, visibility: .front, controlling: true,
+                                       allowHiddenControl: true, waitingForHand: false, limit: .hot)
+        var scheduler = FrameScheduler()
+        var engine = GestureEngine()
+        var actions: [Command] = []
+        for index in 0...22 {
+            let time = Double(index) * 1001 / 30000
+            guard scheduler.work(at: time, plan: plan) != .skip else { continue }
+            let pinch = (time >= 5 * 1001.0 / 30000 && time < 5 * 1001.0 / 30000 + 0.345)
+            for action in engine.update(frame(time, pinch: pinch).pose, at: time) {
+                if case .move = action { continue }
+                actions.append(action)
+            }
+        }
+        XCTAssertEqual(actions, [.click])
+    }
+
+    @MainActor
+    func testRealDriverCountsRapidPinchesOnlyWhileTheTargetAndTrackingStayValid() async {
+        for transition in ["none", "loss", "incomplete", "app", "pause"] {
+            var states = [Int64]()
+            var tick = 0.0
+            let driver = MacEventDriver(authorized: { true },
+                                        display: { CGRect(x: 0, y: 0, width: 100, height: 100) },
+                                        pointer: { CGPoint(x: 50, y: 30) }, now: { tick }, post: { event in
+                if event.type == .leftMouseDown {
+                    states.append(event.getIntegerValueField(.mouseEventClickState))
+                }
+            })
+            let session = SessionController(driver: driver, shortcut: TestOutput())
+            session.startPreview(at: 0)
+            session.receive(frame(0.10), now: 0.10)
+            session.toggleControl(now: 0.12)
+            for index in 0..<90 {
+                let time = 0.15 + Double(index) / 30
+                if index == 32 {
+                    tick = NSEvent.doubleClickInterval / 2
+                    if transition == "app" { session.changeTarget("org.example.target", at: time) }
+                    if transition == "pause" {
+                        session.pause()
+                        session.toggleControl(now: time)
+                    }
+                }
+                let second = transition == "none" ? 33 : (transition == "loss" || transition == "incomplete" ? 39 : 63)
+                let pinch = (26..<30).contains(index) || (second..<second + 4).contains(index)
+                if index == 32 && transition == "incomplete" {
+                    session.receive(CameraFrame(image: nil, pose: HandPose(points: [.indexTip: .zero]),
+                                                multipleHands: false, timestamp: time), now: time)
+                    continue
+                }
+                session.receive(frame(time, pinch: pinch, empty: index == 32 && transition == "loss"), now: time)
+            }
+            XCTAssertEqual(states, transition == "none" ? [1, 2] : [1, 1], transition)
+            session.stop()
+        }
+    }
+
+    @MainActor
+    func testUnsupportedNavigationPausesWithoutPostingKeysOrRequestingPermission() async {
+        var events: [CGEventType] = []
+        let shortcut = TestOutput()
+        let driver = MacEventDriver(authorized: { true },
+                                    display: { CGRect(x: 0, y: 0, width: 100, height: 100) },
+                                    frontmost: { "com.apple.TextEdit" },
+                                    lookup: { _ in (39, [.maskCommand, .maskShift]) },
+                                    post: { events.append($0.type) })
+        let session = SessionController(driver: driver, shortcut: shortcut)
+        session.edit { $0.layout.tap = .back }
+        session.startPreview(at: 0)
+        session.receive(frame(0.10), now: 0.10)
+        session.toggleControl(now: 0.12)
+        XCTAssertTrue(session.controlling)
+        for index in 0...30 {
+            let time = 0.15 + Double(index) / 30
+            session.receive(frame(time, pinch: (26..<30).contains(index)), now: time)
+        }
+        XCTAssertEqual(events, [.mouseMoved])
+        XCTAssertEqual(session.mode, .preview)
+        XCTAssertTrue(session.notice?.contains("atajo compatible") == true)
+        XCTAssertNil(session.settings)
+        XCTAssertNil(shortcut.stop)
     }
 
     @MainActor

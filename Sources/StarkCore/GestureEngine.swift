@@ -154,10 +154,22 @@ public struct GestureEngine {
         if hand.gap > releaseGap {
             // A release may be the first sample across the drag threshold. Allow
             // that single interval at 12–30 Hz, never a stall or a displaced hand.
-            let crossedOnRelease = duration <= 0.45 && dt <= 0.100_001 && travel <= 0.16
-            let click = gesture == .pinching && pinchConfirmed && (duration < 0.36 || crossedOnRelease)
-            let release = reset()
-            return click ? [.click] : release
+            // At 12 Hz the scheduler spans three 29.97 Hz frames. Allow
+            // scheduling jitter but reject a gap of four camera frames.
+            guard gesture == .pinching, pinchConfirmed, travel <= 0.16,
+                  duration <= 0.45, dt <= 0.125 else { return reset() }
+            if hand.indexExtended {
+                // An intentional release is already a pointing pose. Preserve the
+                // cursor and reach for a second pinch without a second dwell.
+                gesture = .pointing
+                lastPoint = time
+                since = time
+                lastTarget = nil
+                velocity = .zero
+            } else {
+                _ = reset()
+            }
+            return [.click]
         }
 
         pinchConfirmed = true
