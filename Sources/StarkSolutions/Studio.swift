@@ -222,11 +222,7 @@ struct Studio: View {
                             Image(systemName: "viewfinder")
                             Text(reading).fontWeight(.semibold)
                             Spacer()
-                            if let metrics = session.metrics {
-                                Text("\(metrics.frames.framesPerSecond) fps")
-                                Text("·").accessibilityHidden(true)
-                                Text("\(metrics.frames.latencyMS) ms")
-                            }
+                            LiveReadings(store: session.readings)
                         }
                         .font(.system(size: 13)).monospacedDigit()
                         .foregroundStyle(.white)
@@ -308,6 +304,20 @@ struct Studio: View {
         }
         .padding(.horizontal, 26)
         .frame(height: 78)
+    }
+}
+
+private struct LiveReadings: View {
+    @ObservedObject var store: MetricsStore
+
+    var body: some View {
+        if let frames = store.current?.frames {
+            HStack(spacing: 10) {
+                Text("\(frames.framesPerSecond) fps")
+                Text("·").accessibilityHidden(true)
+                Text("\(frames.latencyMS) ms")
+            }
+        }
     }
 }
 

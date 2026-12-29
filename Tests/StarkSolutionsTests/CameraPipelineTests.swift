@@ -10,7 +10,8 @@ final class CameraPipelineTests: XCTestCase {
         let width = 640
         let height = 360
         var result: CVPixelBuffer?
-        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &result)
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()] as CFDictionary
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, options, &result)
         let buffer = try XCTUnwrap(result)
         CVPixelBufferLockBaseAddress(buffer, [])
         let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
@@ -27,23 +28,25 @@ final class CameraPipelineTests: XCTestCase {
 
         let analyzer = HandAnalyzer()
         let hidden = try analyzer.analyze(buffer, at: 1.2, drawPreview: false)
-        XCTAssertNil(hidden.image)
+        XCTAssertNil(hidden.preview)
         XCTAssertEqual(hidden.timestamp, 1.2)
         let frame = try analyzer.analyze(buffer, at: 1.25)
-        let image = try XCTUnwrap(frame.image)
+        let image = try XCTUnwrap(frame.preview)
+        XCTAssertTrue(image === buffer)
         XCTAssertNil(frame.pose)
         XCTAssertFalse(frame.multipleHands)
         XCTAssertEqual(frame.timestamp, 1.25)
-        XCTAssertEqual(image.width, width)
-        XCTAssertEqual(image.height, height)
+        XCTAssertEqual(CVPixelBufferGetWidth(image), width)
+        XCTAssertEqual(CVPixelBufferGetHeight(image), height)
         let point = try XCTUnwrap(HandAnalyzer.previewPoint(CGPoint(x: 0.25, y: 0.75), confidence: 0.9))
         XCTAssertEqual(point, CGPoint(x: 0.75, y: 0.25))
-        let preview = NSBitmapImageRep(cgImage: image)
-        let color = try XCTUnwrap(preview.colorAt(x: Int(point.x * CGFloat(width)), y: Int(point.y * CGFloat(height)))?
-            .usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(color.redComponent, 0.95)
-        XCTAssertLessThan(color.greenComponent, 0.05)
-        XCTAssertLessThan(color.blueComponent, 0.05)
+        // The display layer performs the only horizontal flip. Verify that
+        // Vision's mirrored point corresponds to the original red pixel.
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(image))
+        let offset = Int(point.y * CGFloat(height)) * stride + Int((1 - point.x) * CGFloat(width)) * 4
+        XCTAssertEqual(pixels.load(fromByteOffset: offset, as: UInt32.self), 0xffff0000)
     }
 
     func testUncertainOrOutOfFrameLandmarksAreOmitted() {
@@ -55,28 +58,27 @@ final class CameraPipelineTests: XCTestCase {
     }
 
     func testTwoHandsCannotExposeAControlPose() throws {
-        let image = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
-                                           bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
         let pose = HandPose(points: [.wrist: .zero])
-        let one = CameraFrame(image: image, pose: pose, multipleHands: false, timestamp: 1)
-        let two = CameraFrame(image: image, pose: pose, multipleHands: true, timestamp: 2)
+        let one = CameraFrame(preview: nil, pose: pose, multipleHands: false, timestamp: 1)
+        let two = CameraFrame(preview: nil, pose: pose, multipleHands: true, timestamp: 2)
         XCTAssertNotNil(one.pose)
         XCTAssertNil(two.pose)
         XCTAssertTrue(two.multipleHands)
     }
 
-    func testPreviewUsesReducedResolutionAndRetainsAspectRatio() throws {
+    func testPrivateBuffersGetASharedSurfaceWithoutChangingAspectOrResolution() throws {
         var result: CVPixelBuffer?
         let status = CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_32BGRA, nil, &result)
         XCTAssertEqual(status, kCVReturnSuccess)
         let buffer = try XCTUnwrap(result)
         CVPixelBufferLockBaseAddress(buffer, [])
-        memset(CVPixelBufferGetBaseAddress(buffer)!, 0, CVPixelBufferGetBytesPerRow(buffer) * 720)
+        memset(CVPixelBufferGetBaseAddress(buffer)!, 128, CVPixelBufferGetBytesPerRow(buffer) * 720)
         CVPixelBufferUnlockBaseAddress(buffer, [])
         let frame = try HandAnalyzer().analyze(buffer, at: 2.0)
-        XCTAssertEqual(frame.image?.width, 960)
-        XCTAssertEqual(frame.image?.height, 540)
+        let preview = try XCTUnwrap(frame.preview)
+        XCTAssertNotNil(CVPixelBufferGetIOSurface(preview))
+        XCTAssertEqual(CVPixelBufferGetWidth(preview), 1280)
+        XCTAssertEqual(CVPixelBufferGetHeight(preview), 720)
         XCTAssertNil(frame.pose)
     }
 }
@@ -101,7 +103,7 @@ extension CameraPipelineTests {
         let analyzer = HandAnalyzer()
         let dim = try analyzer.analyze(buffer, at: 1, drawPreview: false)
         XCTAssertEqual(dim.lighting, .dark)
-        XCTAssertNil(dim.image)
+        XCTAssertNil(dim.preview)
         try setLevel(69)
         XCTAssertEqual(SceneLight.measure(buffer, previous: .dark), .dark)
         XCTAssertEqual(SceneLight.measure(buffer, previous: .normal), .normal)
@@ -109,8 +111,93 @@ extension CameraPipelineTests {
         XCTAssertEqual(SceneLight.measure(buffer, previous: .normal), .bright)
         let bright = try analyzer.analyze(buffer, at: 1.6)
         XCTAssertEqual(bright.lighting, .bright)
-        XCTAssertNotNil(bright.image)
+        XCTAssertNotNil(bright.preview)
         try setLevel(112)
         XCTAssertEqual(SceneLight.measure(buffer, previous: .bright), .normal)
+    }
+
+    func testNormalYUVIsSharedAndDimAndBrightFramesUseCorrectedSurfaces() throws {
+        var pixel: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()] as CFDictionary
+        CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, options, &pixel)
+        let input = try XCTUnwrap(pixel)
+        let analyzer = HandAnalyzer()
+        func deliver(_ luma: Int32, _ time: Double) throws -> CVPixelBuffer {
+            CVPixelBufferLockBaseAddress(input, [])
+            for plane in 0...1 {
+                let bytes = CVPixelBufferGetBaseAddressOfPlane(input, plane)!
+                memset(bytes, plane == 0 ? luma : 128,
+                       CVPixelBufferGetBytesPerRowOfPlane(input, plane) * CVPixelBufferGetHeightOfPlane(input, plane))
+            }
+            CVPixelBufferUnlockBaseAddress(input, [])
+            let frame = try analyzer.analyze(input, at: time)
+            return try XCTUnwrap(frame.preview)
+        }
+        func channel(_ frame: CVPixelBuffer) throws -> UInt8 {
+            XCTAssertFalse(frame === input)
+            XCTAssertNotNil(CVPixelBufferGetIOSurface(frame))
+            XCTAssertEqual(CVPixelBufferGetPixelFormatType(frame), kCVPixelFormatType_32BGRA)
+            CVPixelBufferLockBaseAddress(frame, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+            return try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).load(as: UInt8.self)
+        }
+        XCTAssertTrue(try deliver(128, 1) === input)
+        // Video-range 60 and 220 correspond to full-range gray 51 and 238.
+        XCTAssertGreaterThan(try channel(deliver(60, 2)), 51)
+        XCTAssertLessThan(try channel(deliver(220, 3)), 238)
+        XCTAssertTrue(try deliver(128, 4) === input)
+    }
+
+    func testAllocationFailureKeepsVisionRunningAndDirectFramesRetireThePool() throws {
+        var pools: [CVPixelBufferPool] = []
+        let surfaces = PreviewSurfaces { pool, options, result in
+            pools.append(pool)
+            if pools.count == 1 { return kCVReturnAllocationFailed }
+            return CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, options, &result)
+        }
+        let analyzer = HandAnalyzer(surfaces: surfaces)
+        var pixel: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()] as CFDictionary
+        CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, options, &pixel)
+        let buffer = try XCTUnwrap(pixel)
+        func deliver(_ gray: Int32, _ time: Double) throws -> CameraFrame {
+            CVPixelBufferLockBaseAddress(buffer, [])
+            memset(CVPixelBufferGetBaseAddress(buffer)!, gray, CVPixelBufferGetBytesPerRow(buffer) * 180)
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            return try analyzer.analyze(buffer, at: time)
+        }
+        let dropped = try deliver(32, 1)
+        XCTAssertNil(dropped.preview)
+        XCTAssertEqual(dropped.lighting, .dark)
+        XCTAssertEqual(dropped.timestamp, 1)
+        XCTAssertNotNil(try deliver(32, 2).preview)
+        XCTAssertNotNil(try deliver(32, 3).preview)
+        XCTAssertTrue(try deliver(128, 4).preview === buffer)
+        XCTAssertNotNil(try deliver(32, 5).preview)
+        guard pools.count == 4 else { return XCTFail("Unexpected number of allocations") }
+        XCTAssertFalse(pools[0] === pools[1])
+        XCTAssertTrue(pools[1] === pools[2])
+        XCTAssertFalse(pools[2] === pools[3])
+    }
+
+    func testSlowViewerDropsPreviewsWithoutBlockingAnalysisAndRecovers() throws {
+        var pixel: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, nil, &pixel)
+        let buffer = try XCTUnwrap(pixel)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        memset(CVPixelBufferGetBaseAddress(buffer)!, 32, CVPixelBufferGetBytesPerRow(buffer) * 180)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        let analyzer = HandAnalyzer()
+        var held = try (0..<4).map { index in
+            try autoreleasepool { try XCTUnwrap(analyzer.analyze(buffer, at: Double(index)).preview) }
+        }
+        let fifth = try analyzer.analyze(buffer, at: 4)
+        XCTAssertNil(fifth.preview)
+        XCTAssertEqual(fifth.timestamp, 4)
+        XCTAssertEqual(fifth.lighting, .dark)
+        held.removeAll()
+        XCTAssertNotNil(try analyzer.analyze(buffer, at: 5).preview)
+        analyzer.discardSurfaces()
+        XCTAssertNil(try analyzer.analyze(buffer, at: 6, drawPreview: false).preview)
     }
 }

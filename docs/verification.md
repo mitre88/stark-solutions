@@ -6,7 +6,11 @@ Ejecuta `swift test` y `./scripts/build-app.sh` desde la raíz. Las pruebas gene
 
 Si GitHub indica que no pudo asignar un equipo y la lista de pasos está vacía, las pruebas siguen pendientes. Comparte el enlace de la ejecución y los resultados locales en el pull request. Quien mantenga el repositorio puede reintentar el mismo commit. Si se ejecutó algún paso, revisa el primero que falló y elimina datos personales antes de compartir el registro.
 
-Estas pruebas comprueban orientación, transiciones, temporización, permisos simulados, límites de pantalla y cancelación. La tasa de reconocimiento de una mano real y la respuesta de cada aplicación requieren una prueba física.
+Estas pruebas comprueban orientación, transiciones, temporización, permisos simulados, límites de pantalla y cancelación. Las pruebas gráficas usan patrones de color y una ventana de prueba fuera de la pantalla. Se omiten si falta una sesión gráfica o un dispositivo Metal. La tasa de reconocimiento de una mano real y la respuesta de cada aplicación requieren una prueba física.
+
+Al ocultar la app o retirar la ventana, la prueba comprueba que el visor se desmonte y libere el fotograma. El compositor de macOS puede conservar una superficie hasta el siguiente dibujo. En seis ciclos se comprueba que no se acumulen imágenes y que todas estén disponibles al volver.
+
+El barrido de pinzas prueba 100 instantes de inicio a 12, 15, 20, 24 y 30 fps para diez duraciones. Se espera un clic por pinza breve y una pareja de inicio y fin de arrastre para la pinza de medio segundo. Las pruebas de pérdida de mano, cambios de app y liberación tardía con desplazamiento se comprueban por separado.
 
 Una secuencia sintética de 30 fotogramas por segundo recorre el mismo planificador que la cámara. Comprueba que cada perfil conserva el clic, el arrastre y el zoom en ambos sentidos con la ventana visible, oculta y bajo presión térmica. En las pruebas de ventana oculta se comprueba también que el visor no conserve imágenes.
 

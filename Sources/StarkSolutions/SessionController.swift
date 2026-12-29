@@ -27,6 +27,16 @@ final class Viewfinder: ObservableObject {
     @Published var frame: CameraFrame?
 }
 
+/// A counter update only invalidates the readouts, not the menu or the studio.
+@MainActor
+final class MetricsStore: ObservableObject {
+    @Published private(set) var current: RuntimeMetrics?
+
+    func update(_ value: RuntimeMetrics?) {
+        if value != current { current = value }
+    }
+}
+
 @MainActor
 final class SessionController: ObservableObject {
     enum Mode { case off, starting, preview, controlling }
@@ -41,7 +51,7 @@ final class SessionController: ObservableObject {
     @Published private(set) var limit: EnergyLimit
     @Published private(set) var plan: CapturePlan = .off
     @Published private(set) var visibility: WindowVisibility = .front
-    @Published private(set) var metrics: RuntimeMetrics?
+    let readings = MetricsStore()
     @Published private(set) var waitingForHand = false
     @Published private(set) var notice: String?
     @Published private(set) var settings: PrivacyPane?
@@ -222,7 +232,7 @@ final class SessionController: ObservableObject {
         guard plan != next else { return }
         plan = next
         camera.update(next)
-        metrics = nil
+        readings.update(nil)
         meter = FrameMeter()
         processSample = nil
     }
@@ -411,7 +421,7 @@ final class SessionController: ObservableObject {
         plan = .off
         meter = FrameMeter()
         processSample = nil
-        metrics = nil
+        readings.update(nil)
         waitingForHand = false
         settings = nil
         notice = reason
@@ -459,8 +469,14 @@ final class SessionController: ObservableObject {
             lastHand = time
         }
         lastFrame = time
-        let rendered = frame.image != nil && visibility != .hidden
-        if rendered { viewfinder.frame = frame }
+        let rendered = frame.preview != nil && visibility != .hidden
+        if rendered {
+            viewfinder.frame = frame
+        } else if let last = viewfinder.frame, time - last.timestamp >= 0.25 {
+            // Short preview gaps are normal at reduced drawing rates. Avoid a
+            // frozen hand if the viewer cannot allocate surfaces for longer.
+            viewfinder.frame = nil
+        }
         if visibility != .hidden {
             if processSample == nil { processSample = ProcessSample.read(at: now) }
             if let sample = meter.record(captured: time, received: now, rendered: rendered) {
@@ -468,7 +484,7 @@ final class SessionController: ObservableObject {
                 let cpu = processSample.flatMap { current?.utilization(since: $0) }
                 let power = processSample.flatMap { current?.milliwatts(since: $0) }
                 let next = RuntimeMetrics(frames: sample, cpuPercent: cpu, peakMiB: current?.peakMiB, powerMW: power)
-                if metrics != next { metrics = next }
+                readings.update(next)
                 processSample = current
             }
         }

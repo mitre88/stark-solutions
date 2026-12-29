@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import CoreVideo
 import StarkCore
 import XCTest
 @testable import StarkSolutions
@@ -37,10 +39,11 @@ private final class TestOutput: EventOutput, StopShortcut {
 }
 
 final class SessionControllerTests: XCTestCase {
-    private let image = CGContext(
-        data: nil, width: 16, height: 9, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-    )!.makeImage()!
+    private let image: CVPixelBuffer = {
+        var result: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 16, 9, kCVPixelFormatType_32BGRA, nil, &result)
+        return result!
+    }()
 
     private func frame(_ time: Double, pinch: Bool = false, empty: Bool = false, multiple: Bool = false) -> CameraFrame {
         let y = pinch ? 0.42 : 0.30
@@ -52,7 +55,7 @@ final class SessionControllerTests: XCTestCase {
             .ringTip: CGPoint(x: 0.56, y: 0.5), .ringPIP: CGPoint(x: 0.56, y: 0.42),
             .littleTip: CGPoint(x: 0.58, y: 0.52), .littlePIP: CGPoint(x: 0.58, y: 0.46)
         ])
-        return CameraFrame(image: image, pose: empty ? nil : pose, multipleHands: multiple, timestamp: time)
+        return CameraFrame(preview: image, pose: empty ? nil : pose, multipleHands: multiple, timestamp: time)
     }
 
     @MainActor
@@ -61,6 +64,23 @@ final class SessionControllerTests: XCTestCase {
         session.startPreview(at: 0)
         session.receive(frame(0.1), now: 0.11)
         return session
+    }
+
+    @MainActor
+    func testMetricsPublishOnlyToReadoutsAndIgnoreRepeatedValues() async {
+        let session = preview(TestOutput())
+        var studioUpdates = 0, readingsUpdates = 0
+        let studio = session.objectWillChange.sink { studioUpdates += 1 }
+        let readings = session.readings.objectWillChange.sink { readingsUpdates += 1 }
+        defer { studio.cancel(); readings.cancel() }
+        let frames = FrameMetrics(framesPerSecond: 24, previewsPerSecond: 24, latencyMS: 6, p95MS: 9)
+        let sample = RuntimeMetrics(frames: frames, cpuPercent: 4, peakMiB: 50, powerMW: nil)
+        session.readings.update(sample)
+        session.readings.update(sample)
+        XCTAssertEqual(session.readings.current, sample)
+        session.readings.update(nil)
+        XCTAssertEqual(readingsUpdates, 2)
+        XCTAssertEqual(studioUpdates, 0)
     }
 
     @MainActor
@@ -189,7 +209,7 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(session.mode, .off)
         XCTAssertEqual(session.plan, .off)
         XCTAssertNil(session.viewfinder.frame)
-        XCTAssertNil(session.metrics)
+        XCTAssertNil(session.readings.current)
         XCTAssertTrue(output.commands.isEmpty)
     }
 
@@ -235,6 +255,22 @@ final class SessionControllerTests: XCTestCase {
         session.receive(frame(0.15), now: 0.16)
         XCTAssertEqual(session.mode, .off)
         XCTAssertNil(session.viewfinder.frame)
+    }
+
+    @MainActor
+    func testBriefPreviewGapKeepsImageButSustainedLossClearsItWithoutDroppingControl() async {
+        let session = startControl(TestOutput())
+        for time in [0.97, 1.05, 1.16] {
+            var input = frame(time)
+            input.preview = nil
+            session.receive(input, now: time)
+            XCTAssertEqual(session.viewfinder.frame?.timestamp, time < 1.13 ? 0.88 : nil)
+        }
+        XCTAssertTrue(session.controlling)
+        XCTAssertEqual(session.tracking, .single)
+        session.receive(frame(1.20), now: 1.20)
+        XCTAssertEqual(session.viewfinder.frame?.timestamp, 1.20)
+        session.stop()
     }
 
     @MainActor
@@ -333,11 +369,11 @@ final class SessionControllerTests: XCTestCase {
         session.setVisibility(.hidden)
         let uncertain = HandPose(points: [.indexTip: CGPoint(x: 0.5, y: 0.3)])
         for t in stride(from: 1.0, through: 6.0, by: 0.1) {
-            session.receive(CameraFrame(image: nil, pose: uncertain, multipleHands: false, timestamp: t), now: t)
+            session.receive(CameraFrame(preview: nil, pose: uncertain, multipleHands: false, timestamp: t), now: t)
             session.check(at: t)
         }
         XCTAssertEqual(session.mode, .off)
-        XCTAssertNil(session.metrics)
+        XCTAssertNil(session.readings.current)
         XCTAssertEqual(output.commands.count, 1)
     }
 
@@ -348,14 +384,14 @@ final class SessionControllerTests: XCTestCase {
             let time = 1 + Double(index) / 24
             session.receive(frame(time), now: time + 0.03)
         }
-        XCTAssertNotNil(session.metrics)
+        XCTAssertNotNil(session.readings.current)
         session.setVisibility(.hidden)
         for index in 0..<35 {
             let time = 2.5 + Double(index) / 20
             session.receive(frame(time), now: time + 0.03)
         }
         XCTAssertTrue(session.controlling)
-        XCTAssertNil(session.metrics)
+        XCTAssertNil(session.readings.current)
         XCTAssertNil(session.viewfinder.frame)
         session.stop()
     }
@@ -389,7 +425,7 @@ final class SessionControllerTests: XCTestCase {
                             joints[finger]?.y = 0.29
                         }
                     }
-                    let input = CameraFrame(image: work == .trackAndDraw ? image : nil,
+                    let input = CameraFrame(preview: work == .trackAndDraw ? image : nil,
                                             pose: HandPose(points: joints), multipleHands: false, timestamp: time)
                     session.receive(input, now: time + 0.02)
                     session.check(at: time + 0.02)
@@ -431,7 +467,7 @@ extension SessionControllerTests {
         for i in 0...25 {
             let time = 1 + Double(i) / 24
             let pose = try hand(dx, dy, pinch: (10...15).contains(i))
-            session.receive(CameraFrame(image: image, pose: pose, multipleHands: false, timestamp: time), now: time)
+            session.receive(CameraFrame(preview: image, pose: pose, multipleHands: false, timestamp: time), now: time)
         }
         XCTAssertEqual(session.practice.stage, .drag)
         XCTAssertEqual(output.commands.count, count)
@@ -482,7 +518,7 @@ extension SessionControllerTests {
         let phases = [try hand(-0.18, -0.05), try hand(0.18, 0.22), try hand(pinch: true)]
         for i in 0..<54 {
             let t = Double(i + 1) / 24
-            session.receive(CameraFrame(image: image, pose: phases[i / 18], multipleHands: false, timestamp: t), now: t)
+            session.receive(CameraFrame(preview: image, pose: phases[i / 18], multipleHands: false, timestamp: t), now: t)
         }
         XCTAssertNil(session.controls.calibration)
         let result = try XCTUnwrap(session.lab.calibration)
@@ -553,7 +589,7 @@ extension SessionControllerTests {
             let time = 0.15 + Double(i) / 24
             let half = i >= 26 ? 0.23 : 0.16
             let pair = [try hand(-half, pinch: true), try hand(half, pinch: true)]
-            session.receive(CameraFrame(image: image, pose: nil, multipleHands: true,
+            session.receive(CameraFrame(preview: image, pose: nil, multipleHands: true,
                                         timestamp: time, pair: pair), now: time)
         }
         XCTAssertTrue(session.controlling)
@@ -633,7 +669,7 @@ extension SessionControllerTests {
                 let second = transition == "none" ? 33 : (transition == "loss" || transition == "incomplete" ? 39 : 63)
                 let pinch = (26..<30).contains(index) || (second..<second + 4).contains(index)
                 if index == 32 && transition == "incomplete" {
-                    session.receive(CameraFrame(image: nil, pose: HandPose(points: [.indexTip: .zero]),
+                    session.receive(CameraFrame(preview: nil, pose: HandPose(points: [.indexTip: .zero]),
                                                 multipleHands: false, timestamp: time), now: time)
                     continue
                 }
@@ -728,7 +764,7 @@ extension SessionControllerTests {
         }
         XCTAssertTrue(output.holding)
         let pair = [try hand(-0.16, pinch: true), try hand(0.16, pinch: true)]
-        session.receive(CameraFrame(image: image, pose: nil, multipleHands: true, timestamp: 1.58, pair: pair), now: 1.59)
+        session.receive(CameraFrame(preview: image, pose: nil, multipleHands: true, timestamp: 1.58, pair: pair), now: 1.59)
         XCTAssertEqual(session.mode, .preview)
         XCTAssertEqual(output.commands.last, .dragEnd)
         XCTAssertFalse(output.holding)
@@ -739,7 +775,7 @@ extension SessionControllerTests {
             let time = 1.64 + Double(i) / 24
             let half = i < 16 ? 0.16 : 0.22
             let samples = [try hand(-half, pinch: true), try hand(half, pinch: true)]
-            session.receive(CameraFrame(image: image, pose: nil, multipleHands: true, timestamp: time, pair: samples), now: time)
+            session.receive(CameraFrame(preview: image, pose: nil, multipleHands: true, timestamp: time, pair: samples), now: time)
         }
         XCTAssertEqual(session.gesture, .zooming)
         XCTAssertEqual(output.commands, previous)

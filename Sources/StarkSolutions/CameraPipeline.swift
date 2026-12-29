@@ -5,7 +5,8 @@ import StarkCore
 import Vision
 
 struct CameraFrame {
-    let image: CGImage?
+    /// Upright camera pixels. The viewer mirrors once, independently of Vision.
+    var preview: CVPixelBuffer?
     let pose: HandPose?
     let multipleHands: Bool
     let hands: [HandPose]
@@ -13,9 +14,9 @@ struct CameraFrame {
     /// Host time at capture, before inference and UI scheduling.
     let timestamp: TimeInterval
 
-    init(image: CGImage?, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval,
+    init(preview: CVPixelBuffer?, pose: HandPose?, multipleHands: Bool, timestamp: TimeInterval,
          pair: [HandPose] = [], lighting: SceneLight = .normal) {
-        self.image = image
+        self.preview = preview
         self.pose = multipleHands ? nil : pose
         self.multipleHands = multipleHands
         self.hands = multipleHands ? Array(pair.prefix(2)) : pose.map { [$0] } ?? []
@@ -96,7 +97,13 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
     }
 
     func update(_ next: CapturePlan) {
-        lock.withLock { plan = next }
+        lock.withLock {
+            plan = next
+            if next.previewFPS == 0 { latest?.preview = nil }
+        }
+        if next.previewFPS == 0 {
+            analysisQueue.async { [weak self] in self?.analyzer.discardSurfaces() }
+        }
     }
 
     func open() {
@@ -218,6 +225,7 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
             guard state == .active else { return false }
             let needsDelivery = latest == nil
             latest = frame
+            if plan.previewFPS == 0 { latest?.preview = nil }
             return needsDelivery
         }
         guard schedule else { return }
@@ -237,40 +245,49 @@ private final class CameraStream: NSObject, AVCaptureVideoDataOutputSampleBuffer
 /// Keep the preview and landmarks paired from the very same pixel buffer.
 final class HandAnalyzer {
     private lazy var context = CIContext(options: [.cacheIntermediates: false])
+    private var surfaces: PreviewSurfaces
     private let request = VNDetectHumanHandPoseRequest()
     private var nextMeter = -Double.infinity
     private var lighting: SceneLight = .normal
-    private enum AnalysisError: Error { case previewUnavailable }
 
-    init() { request.maximumHandCount = 2 }
+    init(surfaces: PreviewSurfaces = PreviewSurfaces()) {
+        self.surfaces = surfaces
+        request.maximumHandCount = 2
+    }
+
+    func discardSurfaces() { surfaces.discard() }
 
     func analyze(_ buffer: CVPixelBuffer, at timestamp: TimeInterval, drawPreview: Bool = true) throws -> CameraFrame {
         if timestamp >= nextMeter {
             nextMeter = timestamp + 0.50
             lighting = SceneLight.measure(buffer, previous: lighting)
         }
-        let corrected: CIImage?
-        if let ev = lighting.correction {
-            let result = CIImage(cvPixelBuffer: buffer).applyingFilter("CIExposureAdjust", parameters: ["inputEV": ev])
-            try VNImageRequestHandler(ciImage: result, orientation: .up).perform([request])
-            corrected = result
+        // Reuse the capture surface directly. For adjusted exposure, render
+        // once into a bounded surface shared by Vision and the viewer.
+        let corrected = lighting.correction.map { ev in
+            CIImage(cvPixelBuffer: buffer).applyingFilter("CIExposureAdjust", parameters: ["inputEV": ev])
+        }
+        let preview: CVPixelBuffer?
+        if !drawPreview {
+            preview = nil
+        } else if corrected == nil && CVPixelBufferGetIOSurface(buffer) != nil {
+            // Returning to the direct path releases the exposure pool.
+            surfaces.discard()
+            preview = buffer
         } else {
-            try VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request])
-            corrected = nil
+            preview = surfaces.acquire(for: buffer)
+            if let preview { context.render(corrected ?? CIImage(cvPixelBuffer: buffer), to: preview) }
+        }
+        if let corrected, preview == nil {
+            // No display work when hidden or when all preview surfaces are busy.
+            try VNImageRequestHandler(ciImage: corrected, orientation: .up,
+                                      options: [.ciContext: context]).perform([request])
+        } else {
+            try VNImageRequestHandler(cvPixelBuffer: preview ?? buffer, orientation: .up).perform([request])
         }
         let observations = request.results ?? []
         let width = Double(CVPixelBufferGetWidth(buffer))
         let height = Double(CVPixelBufferGetHeight(buffer))
-        // Hidden controls still use the full Vision pose. They need no CGImage,
-        // CIContext allocation or SwiftUI viewfinder publication.
-        var image: CGImage?
-        if drawPreview {
-            let mirror = (corrected ?? CIImage(cvPixelBuffer: buffer)).oriented(.upMirrored)
-            let scale = min(1, 960 / width)
-            let preview = mirror.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            image = context.createCGImage(preview, from: preview.extent)
-            if image == nil { throw AnalysisError.previewUnavailable }
-        }
         var poses = [HandPose]()
         for observation in observations.prefix(2) {
             let detected = try observation.recognizedPoints(.all)
@@ -283,7 +300,7 @@ final class HandAnalyzer {
                 poses.append(HandPose(points: points, aspectRatio: width / height))
             }
         }
-        return CameraFrame(image: image, pose: poses.first, multipleHands: observations.count > 1,
+        return CameraFrame(preview: preview, pose: poses.first, multipleHands: observations.count > 1,
                            timestamp: timestamp, pair: poses, lighting: lighting)
     }
 
@@ -301,6 +318,51 @@ final class HandAnalyzer {
         .ringMCP: .ringMCP, .ringPIP: .ringPIP, .ringDIP: .ringDIP, .ringTip: .ringTip,
         .littleMCP: .littleMCP, .littlePIP: .littlePIP, .littleDIP: .littleDIP, .littleTip: .littleTip
     ]
+}
+
+/// Confined to the analysis queue. Bound allocation even if AppKit falls
+/// behind. An exhausted pool skips one preview and never stalls tracking.
+struct PreviewSurfaces {
+    typealias Allocator = (CVPixelBufferPool, CFDictionary, inout CVPixelBuffer?) -> CVReturn
+    private let allocate: Allocator
+    private var pool: CVPixelBufferPool?
+    private var size = CGSize.zero
+    private static let limit = [kCVPixelBufferPoolAllocationThresholdKey: 4] as CFDictionary
+
+    init(allocate: @escaping Allocator = { CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, $0, $1, &$2) }) {
+        self.allocate = allocate
+    }
+
+    mutating func discard() {
+        pool = nil
+        size = .zero
+    }
+
+    mutating func acquire(for buffer: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let next = CGSize(width: width, height: height)
+        if pool == nil || next != size {
+            let attributes: [CFString: Any] = [
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
+            ]
+            guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess else {
+                discard()
+                return nil
+            }
+            size = next
+        }
+        guard let pool else { return nil }
+        var output: CVPixelBuffer?
+        let status = allocate(pool, Self.limit, &output)
+        if status == kCVReturnWouldExceedAllocationThreshold { return nil }
+        guard status == kCVReturnSuccess, let output else {
+            discard()
+            return nil
+        }
+        return output
+    }
 }
 
 /// Read a sparse grid twice per second. Use the camera's Y plane when

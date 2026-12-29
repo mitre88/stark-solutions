@@ -22,7 +22,13 @@ Built-in camera → AVFoundation → HandAnalyzer → latest CameraFrame
 
 Joints with confidence of at least 0.35 map to `(1 − x, 1 − y)` in the mirrored preview. An incomplete skeleton can be displayed but cannot keep control armed. Distances account for aspect ratio and wrist-to-middle-knuckle length. A multi-hand frame has no single control pose, even if only one hand has usable landmarks.
 
-[CapturePlan](../Sources/StarkSolutions/Performance.swift) selects analysis and drawing budgets using the profile, visibility, absence of a hand and power or thermal state. Two independent deadline samplers skip work before Vision and before drawing. They preserve fractional rates such as 24 fps on a 30 Hz input without queuing overdue work. Vision receives the full resolution. Preview images are at most 960 pixels wide.
+[CapturePlan](../Sources/StarkSolutions/Performance.swift) selects analysis and drawing budgets using the profile, visibility, absence of a hand and power or thermal state. Two independent deadline samplers skip work before Vision and before drawing. They preserve fractional rates such as 24 fps on a 30 Hz input without queuing overdue work. Vision receives the full resolution.
+
+[CameraPreview](../Sources/StarkSolutions/CameraPreview.swift) mirrors the video layer inside the same aspect-fit rectangle as the skeleton. The analyzer hands off the original IOSurface-backed pixel buffer in normal light. Corrected frames and inputs without a shared surface use a recyclable full-resolution BGRA surface shared with Vision. The pool permits up to four buffers and is released when the viewer is hidden or the direct path resumes.
+
+If all four buffers are busy or allocation fails, tracking continues and the preview skips that update. The controller clears a stalled preview after 250 ms of continued tracking. Frames without a preview budget go directly to Vision. Where needed, the image handler applies exposure correction with the same Core Image context. There is no per-frame CGImage conversion.
+
+The viewfinder and the numeric readouts have separate observable stores. A change in a counter does not republish the session. The floating indicator keeps one hosting view until dismissed and updates only the label on gesture changes.
 
 [WindowMonitor](../Sources/StarkSolutions/WindowMonitor.swift) observes the studio window. Losing focus alone permits control. The active-session watchdog rechecks the window because ordering out an already occluded window can leave no new visibility notification. Hiding a preview stops capture. Hidden control can continue if enabled. It immediately drops retained images, stops drawing and publishing measurements, and discards images already in flight. Closing the window, sleep or an inactive user session stops capture and control.
 

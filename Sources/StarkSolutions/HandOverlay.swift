@@ -10,14 +10,12 @@ struct HandOverlay: View {
     var body: some View {
         ZStack {
             Color(hex: 0x142034)
-            if let frame = viewfinder.frame, let image = frame.image {
-                Image(decorative: image, scale: 1)
-                    .resizable().aspectRatio(contentMode: .fit)
-                    .overlay {
-                        ForEach(frame.hands.indices, id: \.self) { index in
-                            Skeleton(points: frame.hands[index].points, secondary: index > 0)
-                        }
+            if let frame = viewfinder.frame, let buffer = frame.preview {
+                CameraViewport(buffer: buffer, timestamp: frame.timestamp) {
+                    ForEach(frame.hands.indices, id: \.self) { index in
+                        Skeleton(points: frame.hands[index].points, secondary: index > 0)
                     }
+                }
             } else if loading {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small).tint(.white)

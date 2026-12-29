@@ -3,8 +3,6 @@ import SwiftUI
 struct PerformancePanel: View {
     @ObservedObject var session: SessionController
 
-    private var metrics: RuntimeMetrics? { session.metrics ?? session.lastCheck?.metrics }
-
     private var info: String {
         switch session.limit {
         case .critical: return "Temperatura crítica. La cámara permanecerá apagada hasta que la Mac se enfríe."
@@ -41,25 +39,8 @@ struct PerformancePanel: View {
             }
             .frame(height: 66, alignment: .leading)
 
-            HStack(spacing: 0) {
-                metric("Seguimiento", metrics?.frames.framesPerSecond, "fps",
-                       "Fotogramas analizados por segundo.")
-                split
-                metric("Latencia", metrics?.frames.latencyMS, "ms",
-                       "Mediana desde la captura hasta la app. Percentil 95 \(metrics.map { "\($0.frames.p95MS) ms" } ?? "pendiente").")
-                split
-                metric("CPU de la app", metrics?.cpuPercent, "%",
-                       "100 % equivale a un núcleo. No incluye el trabajo de la GPU.")
-                split
-                metric("Potencia", metrics?.powerMW, "mW",
-                       "Potencia media del proceso según macOS. La raya indica que el contador aún no está disponible.")
-                split
-                metric("Pico de RAM", metrics?.peakMiB, "MiB",
-                       "Máximo de memoria residente de la app desde el inicio del proceso.")
-            }
-            .padding(.vertical, 14)
-            .background(Color.panel, in: RoundedRectangle(cornerRadius: 13))
-            .padding(.top, 15)
+            PerformanceReadings(store: session.readings, report: session.lastCheck?.metrics)
+                .padding(.top, 15)
             Spacer(minLength: 16)
 
             Text("Perfil de seguimiento").font(.system(size: 16, weight: .semibold))
@@ -105,6 +86,33 @@ struct PerformancePanel: View {
             }
         }
     }
+}
+
+private struct PerformanceReadings: View {
+    @ObservedObject var store: MetricsStore
+    let report: RuntimeMetrics?
+
+    var body: some View {
+        let metrics = store.current ?? report
+        HStack(spacing: 0) {
+            metric("Seguimiento", metrics?.frames.framesPerSecond, "fps",
+                   "Fotogramas analizados por segundo.")
+            split
+            metric("Latencia", metrics?.frames.latencyMS, "ms",
+                   "Mediana desde la captura hasta la app. Percentil 95 \(metrics.map { "\($0.frames.p95MS) ms" } ?? "pendiente").")
+            split
+            metric("CPU de la app", metrics?.cpuPercent, "%",
+                   "100 % equivale a un núcleo. No incluye el trabajo de la GPU.")
+            split
+            metric("Potencia", metrics?.powerMW, "mW",
+                   "Potencia media del proceso según macOS. La raya indica que el contador aún no está disponible.")
+            split
+            metric("Pico de RAM", metrics?.peakMiB, "MiB",
+                   "Máximo de memoria residente de la app desde el inicio del proceso.")
+        }
+        .padding(.vertical, 14)
+        .background(Color.panel, in: RoundedRectangle(cornerRadius: 13))
+    }
 
     private var split: some View {
         Rectangle().fill(Color.dividerLine).frame(width: 1, height: 38)
@@ -125,8 +133,10 @@ struct PerformancePanel: View {
         .accessibilityHint(description)
         .help(description)
     }
+}
 
-    private func profileButton(_ option: PerformanceProfile) -> some View {
+private extension PerformancePanel {
+    func profileButton(_ option: PerformanceProfile) -> some View {
         let chosen = session.profile == option
         let icon = option == .saver ? "leaf" : (option == .balanced ? "gauge.with.dots.needle.50percent" : "bolt")
         return Button { session.selectProfile(option) } label: {

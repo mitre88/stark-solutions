@@ -6,7 +6,7 @@ Controla la Mac con gestos frente a la cámara integrada de tu MacBook. Apunta p
 
 ![Ventana de Stark Solutions con la guía de zoom y la cámara apagada](docs/studio.png)
 
-**Versión experimental 0.3.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
+**Versión experimental 0.4.0.** La app usa Swift y el modelo de detección de manos de Apple Vision en el dispositivo. Funciona sin cuenta, claves de API ni conexión a internet. La ventana está en español.
 
 ## Instalar desde el código
 

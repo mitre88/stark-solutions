@@ -22,13 +22,16 @@ struct DisplayChoice: Identifiable {
 @MainActor
 final class GestureBadge: ObservableObject {
     private var panel: NSPanel?
+    private let label = BadgeLabel()
 
     func show(_ title: String?, display: CGDirectDisplayID?) {
         guard let title else {
             panel?.orderOut(nil)
             panel = nil
+            label.text = ""
             return
         }
+        label.text = title
         let screen = NSScreen.screens.first { DisplayChoice.id(of: $0) == (display ?? CGMainDisplayID()) }
         guard let screen else { return }
         let window = panel ?? NSPanel(contentRect: NSRect(x: 0, y: 0, width: 276, height: 60),
@@ -42,19 +45,32 @@ final class GestureBadge: ObservableObject {
             window.hidesOnDeactivate = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             window.animationBehavior = .none
+            window.contentView = NSHostingView(rootView: BadgeView(label: label))
             panel = window
         }
-        window.contentView = NSHostingView(rootView: HStack(spacing: 12) {
+        let frame = screen.visibleFrame
+        let origin = NSPoint(x: frame.midX - 138, y: frame.minY + 24)
+        if window.frame.origin != origin { window.setFrameOrigin(origin) }
+        if !window.isVisible { window.orderFrontRegardless() }
+    }
+}
+
+private final class BadgeLabel: ObservableObject {
+    @Published var text = ""
+}
+
+private struct BadgeView: View {
+    @ObservedObject var label: BadgeLabel
+
+    var body: some View {
+        HStack(spacing: 12) {
             Image(systemName: "hand.raised.fill").font(.system(size: 20)).foregroundStyle(Color(hex: 0x8FC5FF))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(label.text).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Text("Stark Solutions  ·  ⌃⌥Esc para detener").font(.system(size: 11)).opacity(0.82)
             }
         }.frame(width: 276, height: 60).foregroundStyle(Color.white)
-            .background(Color(hex: 0x152339).opacity(0.93), in: RoundedRectangle(cornerRadius: 16)))
-        let frame = screen.visibleFrame
-        window.setFrameOrigin(NSPoint(x: frame.midX - 138, y: frame.minY + 24))
-        window.orderFrontRegardless()
+            .background(Color(hex: 0x152339).opacity(0.93), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
