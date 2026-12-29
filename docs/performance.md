@@ -38,6 +38,49 @@ Abre la guía sin encender la cámara. En Monitor de Actividad localiza el proce
 
 En una comprobación local de la app 0.2.0 compilada para Apple M5, dos lecturas de `ps` separadas por 51 segundos mostraron el mismo tiempo de CPU acumulado de 1,48 s y 0,0 % de CPU instantánea. La cámara estaba apagada. La resolución del contador era de una centésima de segundo. Esta observación describe una sesión en reposo y no mide el consumo del control oculto ni el gasto de batería.
 
+## Comparación del analizador de 0.4.0 con 0.3.0
+
+Con el visor visible y luz normal, preparar cada resultado tomó **4,35 ms de mediana**, un 23,0 % menos que los 5,65 ms de la versión anterior. El tiempo de CPU por análisis bajó un 38,3 % y el pico de memoria del proceso pasó de 59 a 40 MiB. El cambio evita crear una imagen en espejo en cada fotograma. El visor refleja la superficie compartida al dibujarla. Con luz escasa o intensa, Vision y el visor comparten la misma corrección de exposición.
+
+Cada celda muestra 0.3.0 → 0.4.0. Los valores entre paréntesis indican el mínimo y el máximo de las ocho medianas de tiempo de cada versión. La última columna cuenta los pares donde 0.4.0 tardó menos.
+
+| Equilibrado | Tiempo por análisis en ms (rango) | P95 en ms | CPU por análisis en ms | Pico de RAM en MiB | Pares más rápidos |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Luz normal | 5,65 (3,83–9,12) → 4,35 (3,20–5,66) | 7,44 → 6,42 | 3,67 → 2,27 | 59 → 40 | 7 de 8 |
+| Luz escasa | 6,55 (5,13–13,88) → 4,44 (3,39–9,30) | 9,10 → 6,20 | 4,26 → 2,38 | 61 → 52 | 8 de 8 |
+| Luz intensa | 5,92 (4,15–8,15) → 4,66 (2,85–5,35) | 8,10 → 5,92 | 3,74 → 2,41 | 61 → 52,5 | 7 de 8 |
+| Ventana oculta | 4,18 (2,97–5,73) → 4,31 (2,81–4,83) | 5,37 → 5,37 | 2,22 → 2,21 | 40 → 40 | 5 de 8 |
+
+**En segundo plano el resultado fue mixto.** Ambas versiones generaron cero vistas previas. La mediana de tiempo subió un 3,0 % y el tiempo de CPU por análisis apenas cambió. Cinco pares mejoraron en tiempo y tres empeoraron. La carga de la Mac varió durante la prueba. Se conservaron todos los resultados, incluido un P95 de 35,4 ms con luz escasa en la versión nueva.
+
+### Cómo repetir la comparación
+
+En un clon con el commit `5e0cbb3`, ejecuta `./scripts/profile.sh 3 4 compare` dos veces. El script compila los dos analizadores con el mismo planificador y alterna el orden de las versiones en cada ronda. Cada proceso precalienta Vision con diez imágenes y recibe 90 entradas sintéticas YUV de 1280 × 720 a 30 Hz. Se alternan cuatro superficies de entrada y se conservan las dos últimas vistas previas mientras se prepara la siguiente. Esta comparación reemplaza el ensayo preliminar con una única superficie estática.
+
+Cuando el análisis se retrasa, la prueba se alarga para conservar el trabajo. Se verifican 72 análisis con 72 imágenes de visor por proceso visible y 60 análisis sin imágenes en segundo plano. El modo habitual sin `compare` sigue descartando entradas tardías.
+
+En una Mac con Apple M5, 16 GB, macOS 27.3.1 y Swift 6.4.4, los dos ensayos sumaron 32 pares. Para cada proceso se divide `1000 × cpuSeconds` entre `analyses`. La tabla agrupa por escenario y versión y toma la mediana de cada métrica. Los porcentajes comparan esas medianas antes de redondear. La energía del proceso por análisis se obtiene al dividir `energyMJ` entre `analyses`. Con luz normal su mediana pasó de 2,86 a 1,65 mJ.
+
+La medición cubre Vision y la preparación de la vista previa. Quedan fuera la cámara física, la composición de la ventana, el refresco de pantalla y la respuesta de otras apps. Este patrón sintético no permite medir la precisión de detección de una mano ni el consumo de batería de la Mac.
+
+[Primer ensayo](benchmarks/p2-arm64.jsonl) · [Segundo ensayo](benchmarks/p2-arm64-repeat.jsonl) · [Código de la prueba](../scripts/Profile.swift)
+
+### Perfiles de 0.4.0 en tiempo real
+
+En el mismo equipo, `./scripts/profile.sh 6 4` generó cuatro rondas de seis segundos por escenario. Esta modalidad reutiliza una imagen YUV, libera el resultado después de cada análisis y omite entradas tardías. La memoria y los tiempos pueden diferir del ensayo de cuatro superficies. Se incluyen las versiones históricas que compila el script. La tabla muestra medianas y el rango de CPU de cada escenario.
+
+| Escenario | Análisis/s | Vistas previas en 6 s | CPU de un núcleo en % (rango) | Potencia en mW | Pico de RAM en MiB | Tiempo por análisis en ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.1.0 | 29,98 | 180 | 14,16 (11,48–15,36) | 73,5 | 55 | 7,26 |
+| 0.2.0 | 23,99 | 144 | 9,82 (8,54–10,16) | 51,5 | 51 | 7,35 |
+| Equilibrado | 23,98 | 144 | 5,45 (5,00–5,58) | 46 | 36 | 3,90 |
+| Control oculto | 19,98 | 0 | 4,98 (4,66–5,04) | 31,5 | 36 | 5,21 |
+| Espera de mano | 9,99 | 60 | 2,56 (2,34–2,81) | 15,5 | 36 | 5,44 |
+| Ahorro | 14,99 | 90 | 3,31 (2,62–4,35) | 22 | 36 | 3,74 |
+| Fluido | 29,98 | 180 | 6,87 (5,70–7,57) | 54 | 36 | 4,30 |
+
+[28 mediciones en tiempo real](benchmarks/0.4.0-arm64.jsonl)
+
 ## Resultados de la versión 0.3.0
 
 En una MacBook con Apple M5 se hicieron dos ensayos independientes de cuatro rondas cada uno. Cada proceso calentó Vision con diez imágenes y recibió seis segundos de un patrón YUV sintético de 1280 × 720 a 30 Hz. Se invirtió el orden de los escenarios en cada ronda par. La tabla resume las medianas de ocho procesos por fila. Los intervalos entre paréntesis indican el mínimo y el máximo de CPU.
