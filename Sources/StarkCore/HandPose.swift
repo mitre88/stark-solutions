@@ -27,7 +27,7 @@ public enum Gesture: String, Sendable {
 }
 
 public enum Command: Equatable, Sendable {
-    case move(CGPoint), click, dragStart, drag(CGPoint), dragEnd
+    case move(CGPoint), click, doubleClick, rightClick, dragStart, drag(CGPoint), dragEnd
     case scroll(dx: Int, dy: Int)
     case zoomIn, zoomOut, back, forward
     case system(SystemAction)

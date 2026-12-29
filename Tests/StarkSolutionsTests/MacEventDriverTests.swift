@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import StarkCore
 import XCTest
 @testable import StarkSolutions
@@ -24,7 +25,7 @@ final class MacEventDriverTests: XCTestCase {
         let position = CGPoint(x: 320, y: 240)
         let driver = MacEventDriver(authorized: { true }, pointer: { position }, post: { events.append($0) })
         XCTAssertTrue(driver.send(.click))
-        driver.releaseDrag()
+        driver.resetInput()
         XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp])
         XCTAssertEqual(events.map(\.location), [position, position])
         XCTAssertEqual(events.map { $0.getIntegerValueField(.mouseEventClickState) }, [1, 1])
@@ -47,7 +48,7 @@ final class MacEventDriverTests: XCTestCase {
         XCTAssertTrue(driver.send(.drag(CGPoint(x: 0.5, y: 1))))
         allowed = false
         XCTAssertFalse(driver.send(.move(.zero)))
-        driver.releaseDrag()
+        driver.resetInput()
         XCTAssertFalse(driver.send(.dragEnd))
         XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
         XCTAssertEqual(events.last?.location, CGPoint(x: 200, y: 300))
@@ -69,7 +70,7 @@ final class MacEventDriverTests: XCTestCase {
     @MainActor
     func testShortcutsAreBalancedAndMatchTheActiveLayout() async throws {
         var events: [CGEvent] = []
-        let driver = MacEventDriver(authorized: { true }, post: { events.append($0) })
+        let driver = MacEventDriver(authorized: { true }, frontmost: { "com.apple.finder" }, post: { events.append($0) })
         for (command, expected) in [(StarkCore.Command.zoomIn, "=+"), (.zoomOut, "-"), (.back, "["), (.forward, "]")] {
             events.removeAll()
             guard driver.send(command) else {
@@ -87,6 +88,101 @@ final class MacEventDriverTests: XCTestCase {
             let value = try XCTUnwrap(event.characters(byApplyingModifiers: event.modifierFlags))
             XCTAssertTrue(expected.contains(value))
         }
+    }
+
+    @MainActor
+    func testNavigationFallbackOnlyForModifiedBracketsInBrowsers() async {
+        var events = [CGEvent]()
+        var target = "com.apple.Safari"
+        var flags: CGEventFlags = [.maskCommand, .maskShift]
+        let driver = MacEventDriver(authorized: { true }, frontmost: { target }, lookup: {
+            switch $0 {
+            case "[": return (39, flags)
+            case "]": return (42, flags)
+            case "=+": return (30, flags)
+            default: return nil
+            }
+        }, post: { events.append($0) })
+        func check(_ command: Command, key: Int, modifiers: CGEventFlags) {
+            events.removeAll()
+            XCTAssertTrue(driver.send(command))
+            XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
+            XCTAssertEqual(events.map(\.flags), [modifiers, modifiers])
+            XCTAssertEqual(events.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [Int64(key), Int64(key)])
+        }
+        check(.back, key: kVK_LeftArrow, modifiers: .maskCommand)
+        flags = [.maskCommand, .maskAlternate]
+        target = "com.google.Chrome"
+        check(.forward, key: kVK_RightArrow, modifiers: .maskCommand)
+        check(.zoomIn, key: 30, modifiers: flags)
+        target = "com.apple.finder"
+        check(.back, key: 39, modifiers: flags)
+        flags = .maskCommand
+        target = "com.apple.Safari"
+        check(.forward, key: 42, modifiers: flags)
+        events.removeAll()
+        XCTAssertFalse(driver.send(.zoomOut))
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    @MainActor
+    func testClickSeriesRespectsTimeDistanceAndInputBoundaries() async {
+        var time = 1.0, position = CGPoint(x: 100, y: 60)
+        var events = [CGEvent]()
+        let driver = MacEventDriver(authorized: { true }, display: { CGRect(x: 0, y: 0, width: 500, height: 500) },
+                                    pointer: { position }, now: { time }, post: { events.append($0) })
+        func click(_ count: Int64) {
+            events.removeAll()
+            XCTAssertTrue(driver.send(.click))
+            XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp])
+            XCTAssertEqual(events.map { $0.getIntegerValueField(.mouseEventClickState) }, [count, count])
+            time += NSEvent.doubleClickInterval / 2
+        }
+        click(1)
+        position.x += 3
+        click(2)
+        click(3)
+        click(1)
+        time += NSEvent.doubleClickInterval
+        click(1)
+        position.x += 16
+        click(1)
+        driver.resetInput()
+        click(1)
+        XCTAssertTrue(driver.send(.move(.zero)))
+        click(1)
+        XCTAssertTrue(driver.send(.scroll(dx: 0, dy: 4)))
+        click(1)
+        XCTAssertTrue(driver.send(.dragStart))
+        XCTAssertTrue(driver.send(.dragEnd))
+        click(1)
+        time = 0
+        click(1)
+    }
+
+    @MainActor
+    func testExplicitClicksAreBalancedAndStopOnRevocation() async {
+        var events = [CGEvent]()
+        var allowed = true, revoke = false
+        let position = CGPoint(x: 24, y: 56)
+        let driver = MacEventDriver(authorized: { allowed }, pointer: { position }, post: {
+            events.append($0)
+            if revoke { allowed = false }
+        })
+        XCTAssertTrue(driver.send(.doubleClick))
+        XCTAssertTrue(driver.send(.rightClick))
+        XCTAssertTrue(driver.send(.click))
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp,
+                                           .rightMouseDown, .rightMouseUp, .leftMouseDown, .leftMouseUp])
+        XCTAssertEqual(events.map { $0.getIntegerValueField(.mouseEventClickState) }, [1, 1, 2, 2, 1, 1, 1, 1])
+        XCTAssertEqual(events.map { $0.getIntegerValueField(.mouseEventButtonNumber) }, [0, 0, 0, 0, 1, 1, 0, 0])
+        XCTAssertTrue(events.allSatisfy { $0.location == position && $0.flags.isEmpty })
+        events.removeAll()
+        revoke = true
+        XCTAssertFalse(driver.send(.doubleClick))
+        XCTAssertFalse(driver.send(.rightClick))
+        driver.resetInput()
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp])
     }
 }
 

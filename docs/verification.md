@@ -57,3 +57,9 @@ Autoriza la cámara si macOS lo solicita. Muestra primero una mano abierta y lue
 5. Asigna Presentaciones a una app de prueba. Usa una presentación vacía. Comprueba que cambiar de app descarta una pinza pendiente, que se aplica el perfil correcto y que la guía explica cuándo el arrastre está desactivado. Elimina el perfil y confirma que vuelvan las acciones generales.
 6. Si tienes un monitor adicional, selecciónalo, comprueba las cuatro esquinas y verifica la pausa al desconectarlo. Prueba el indicador flotante y los tres estilos. Al iniciar sesión desde una instalación configurada voluntariamente para abrirse, la cámara y el control deben permanecer apagados.
 7. Anota por separado las pruebas físicas, las simuladas y las que no pudiste ejecutar. Para probar brillo, sonido o multimedia, verifica primero que el equipo admite esas teclas y recupera tus valores iniciales al terminar.
+
+## Clics y navegación
+
+1. Prueba una y dos pinzas rápidas sobre una palabra en un documento de prueba. Repite cambiando de app entre pinzas. El primer clic en el nuevo destino debe ser sencillo.
+2. Asigna **Doble clic** y **Clic secundario** a los deslizamientos. Comprueba la etiqueta en vista previa antes de activar el control. En el documento, verifica selección y menú contextual. Devuelve los gestos a sus asignaciones iniciales.
+3. En Safari y Chrome con un teclado donde los corchetes necesiten modificadores, abre dos páginas en la misma pestaña y otra pestaña de control. Con el foco fuera del campo de dirección, comprueba que los deslizamientos cambien de página en la misma pestaña. Repite con una distribución donde los corchetes sean directos.

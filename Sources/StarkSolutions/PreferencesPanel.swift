@@ -163,7 +163,7 @@ struct PreferencesPanel: View {
                 mapping("Abrir pinza de zoom", \.layout.open)
                 mapping("Cerrar pinza de zoom", \.layout.close)
             }
-            footnote("El arrastre requiere que la pinza breve sea Clic. El zoom con dos manos conserva su acción. Las teclas multimedia, el brillo y los atajos dependen de la app, el dispositivo y macOS.")
+            footnote("Con Clic puedes hacer dos pinzas rápidas o mantener una para arrastrar. Si asignas Doble clic o Clic secundario a la pinza, el arrastre se desactiva. El zoom con dos manos conserva su acción.")
             HStack {
                 Button("Restablecer acciones") { session.edit { $0.layout = ActionLayout() } }
                 Spacer()

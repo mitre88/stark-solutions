@@ -83,6 +83,44 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertEqual(engine.update(pose(), at: 0.35), [])
     }
 
+    func testShortPinchesSurviveFramePhaseWithoutTurningHoldsIntoClicks() {
+        let open = pose(), closed = pose(gap: 0.16)
+        for fps in [12, 15, 20, 24, 30] {
+            for ms in [200, 290, 300, 310, 320, 330, 340, 350, 355, 500] {
+                let expected: [Command] = ms == 500 ? [.dragStart, .dragEnd] : [.click]
+                var failures = 0
+                for phase in 0..<100 {
+                    var recognizer = GestureEngine()
+                    let start = 0.25 + Double(phase) / (100 * Double(fps))
+                    let end = start + Double(ms) / 1000
+                    var actions = [Command]()
+                    for i in 0...fps {
+                        let time = Double(i) / Double(fps)
+                        let hand = (start..<end).contains(time) ? closed : open
+                        for action in recognizer.update(hand, at: time) {
+                            if case .move = action { continue }
+                            actions.append(action)
+                        }
+                    }
+                    if actions != expected { failures += 1 }
+                }
+                XCTAssertEqual(failures, 0, "\(fps) fps, \(ms) ms, 100 phases")
+            }
+        }
+    }
+
+    func testAmbiguousReleaseAfterGapOrDisplacementCannotClick() {
+        for (previous, release) in [(0.40, pose()), (0.50, pose(x: 0.04))] {
+            engine = GestureEngine()
+            settle(pose())
+            for time in [0.17, 0.24, 0.32, previous] {
+                XCTAssertEqual(engine.update(pose(gap: 0.16), at: time), [])
+            }
+            XCTAssertEqual(engine.update(release, at: 0.56), [])
+            XCTAssertEqual(engine.gesture, .idle)
+        }
+    }
+
     func testDragFollowsPalmReleasesOnceAndNeverClicks() {
         beginDrag()
         guard case let .drag(point) = engine.update(pose(gap: 0.15, x: 0.04), at: 0.60).first else {

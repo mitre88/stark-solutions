@@ -51,6 +51,8 @@ Para cambiar una acción o eliminar una señal usa la lista en **Laboratorio →
 
 En **Ajustes → Acciones** elige un perfil de partida y luego personaliza cada gesto. También puedes elegir **Sin acción**. El arrastre solo está disponible cuando la pinza breve tiene asignado **Clic**. Los ajustes de una mano no cambian el zoom a dos manos ni las señales personales.
 
+Para conservar el arrastre puedes dejar **Clic** en la pinza y asignar **Clic secundario** a un deslizamiento. Apunta al objeto antes de deslizar. Para abrir una carpeta con dos pinzas breves, vuelve a apuntar al mismo punto entre ellas. Si te falta tiempo, asigna **Doble clic** a un solo deslizamiento o señal. Los seis ejercicios básicos conservan sus acciones originales.
+
 | Perfil | Pinza breve | Tres dedos a la izquierda / derecha | Abrir / cerrar una O |
 | --- | --- | --- | --- |
 | Navegación | Clic | Adelante / Atrás | Ampliar / Reducir |

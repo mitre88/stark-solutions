@@ -47,16 +47,18 @@ extension SystemAction {
 }
 
 enum MappedAction: Codable, Hashable {
-    case disabled, click, back, forward, zoomIn, zoomOut
+    case disabled, click, doubleClick, rightClick, back, forward, zoomIn, zoomOut
     case system(SystemAction)
 
-    static let choices: [Self] = [.disabled, .click, .back, .forward, .zoomIn, .zoomOut]
+    static let choices: [Self] = [.disabled, .click, .doubleClick, .rightClick, .back, .forward, .zoomIn, .zoomOut]
         + SystemAction.allCases.map(Self.system)
 
     var title: String {
         switch self {
         case .disabled: return "Sin acción"
         case .click: return "Clic"
+        case .doubleClick: return "Doble clic"
+        case .rightClick: return "Clic secundario"
         case .back: return "Atrás"
         case .forward: return "Adelante"
         case .zoomIn: return "Ampliar"
@@ -69,6 +71,8 @@ enum MappedAction: Codable, Hashable {
         switch self {
         case .disabled: return nil
         case .click: return .click
+        case .doubleClick: return .doubleClick
+        case .rightClick: return .rightClick
         case .back: return .back
         case .forward: return .forward
         case .zoomIn: return .zoomIn

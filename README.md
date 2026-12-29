@@ -37,12 +37,14 @@ Si guardas el repositorio en iCloud, elige una carpeta local para la app. Ejecut
 | --- | --- |
 | Mover el puntero | Extiende solo el índice, separa el pulgar y mueve la mano. El área central de la cámara corresponde a la pantalla de destino. Puedes ajustar ese alcance en el laboratorio. |
 | Clic | Primero apunta. Junta el pulgar y el índice por un instante y suelta antes de 0,36 s. Mantén la palma quieta. |
+| Doble clic | Haz dos pinzas breves en el mismo punto, dentro del intervalo de doble clic de tu Mac. También puedes asignar Doble clic a un solo gesto. |
+| Clic secundario | Asigna Clic secundario a un gesto en **Ajustes → Acciones** o a una postura en **Mis señales**. |
 | Arrastrar | Apunta y mantén la misma pinza medio segundo. Mueve la palma y abre la pinza para soltar. |
 | Desplazar | Forma una V con índice y medio. Mueve la mano vertical u horizontalmente. |
 | Zoom | Forma una O con índice y pulgar, con los otros tres dedos extendidos. Espera un instante. Abre la pinza para ampliar y ciérrala para reducir. |
 | Volver o avanzar | Extiende índice, medio y anular. Tras una pausa breve, desliza a la derecha para volver o a la izquierda para avanzar. Cambia de postura antes de repetir. |
 
-El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. La compatibilidad depende de la app y de la distribución del teclado. La frecuencia del zoom responde al recorrido de los dedos. Algunas apps solo admiten la ampliación continua del trackpad y pueden ignorar estos atajos.
+El zoom funciona por pasos con los atajos de la aplicación activa (⌘+ o ⌘= y ⌘−). La navegación usa ⌘[ y ⌘]. En navegadores como Safari y Chrome, si los corchetes requieren Mayúsculas u Opción, Stark usa ⌘← y ⌘→. La respuesta depende de la app, el teclado y el foco. Prueba fuera de un campo de texto. La frecuencia del zoom responde al recorrido de los dedos. Algunas apps solo admiten la ampliación continua del trackpad y pueden ignorar estos atajos.
 
 ## Laboratorio
 

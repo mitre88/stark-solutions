@@ -9,7 +9,7 @@ private final class LocalOnly: EventOutput, StopShortcut {
     var isAuthorized = false
     func requestAccess() { fatalError("Unexpected permission request") }
     func send(_ command: Command) -> Bool { fatalError("Unexpected event in practice") }
-    func releaseDrag() {}
+    func resetInput() {}
     func install(_ action: @escaping () -> Void) -> Bool { fatalError("Unexpected global shortcut") }
     func uninstall() {}
 }

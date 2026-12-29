@@ -148,16 +148,19 @@ public struct GestureEngine {
     private mutating func continuePinch(_ hand: Sample, _ time: TimeInterval, _ dt: TimeInterval) -> [Command] {
         guard hand.shape == .pointing else { return reset() }
         let duration = time - since
+        let dx = hand.center.x - anchor.x
+        let dy = hand.center.y - anchor.y
+        let travel = hypot(dx * hand.aspect, dy) / hand.palm
         if hand.gap > releaseGap {
-            let click = gesture == .pinching && pinchConfirmed && duration < 0.36
+            // A release may be the first sample across the drag threshold. Allow
+            // that single interval at 12–30 Hz, never a stall or a displaced hand.
+            let crossedOnRelease = duration <= 0.45 && dt <= 0.100_001 && travel <= 0.16
+            let click = gesture == .pinching && pinchConfirmed && (duration < 0.36 || crossedOnRelease)
             let release = reset()
             return click ? [.click] : release
         }
 
         pinchConfirmed = true
-        let dx = hand.center.x - anchor.x
-        let dy = hand.center.y - anchor.y
-        let travel = hypot(dx * hand.aspect, dy) / hand.palm
         var commands: [Command] = []
         if gesture == .pinching {
             guard duration >= 0.36 || (duration >= 0.10 && travel > 0.16) else { return [] }

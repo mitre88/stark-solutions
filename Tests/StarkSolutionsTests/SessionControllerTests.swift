@@ -23,7 +23,7 @@ private final class TestOutput: EventOutput, StopShortcut {
         return true
     }
 
-    func releaseDrag() {
+    func resetInput() {
         if holding { _ = send(.dragEnd) }
     }
 
@@ -585,8 +585,33 @@ extension SessionControllerTests {
     }
 
     @MainActor
+    func testCustomClicksArePreviewOnlyUntilArmedAndRemainMappable() async throws {
+        for mapping: MappedAction in [.doubleClick, .rightClick] {
+            let output = TestOutput()
+            let session = preview(output)
+            session.edit { $0.layout.tap = mapping }
+            XCTAssertTrue(MappedAction.choices.contains(mapping))
+            XCTAssertEqual(Guide.click.title(for: session.controls.layout), mapping.title)
+            XCTAssertEqual(try JSONDecoder().decode(MappedAction.self, from: JSONEncoder().encode(mapping)), mapping)
+            for i in 0..<65 {
+                let t = 0.15 + Double(i) / 30
+                session.receive(frame(t, pinch: (6...10).contains(i) || (49...55).contains(i)), now: t)
+                if i == 15 {
+                    XCTAssertEqual(session.feedback, mapping.title)
+                    XCTAssertTrue(output.commands.isEmpty)
+                    session.toggleControl(now: t)
+                }
+            }
+            let expected = try XCTUnwrap(mapping.command)
+            XCTAssertEqual(output.commands.filter { $0 == expected }, [expected])
+            XCTAssertFalse(output.commands.contains(.click))
+            session.stop()
+        }
+    }
+
+    @MainActor
     func testRemappingThePinchPreventsLongPressAndDragOutput() async {
-        for action: MappedAction in [.disabled, .system(.nextSlide)] {
+        for action: MappedAction in [.disabled, .doubleClick, .rightClick, .system(.nextSlide)] {
             let output = TestOutput()
             let session = preview(output)
             session.edit { $0.layout.tap = action }

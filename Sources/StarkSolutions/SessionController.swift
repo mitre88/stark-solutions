@@ -9,7 +9,7 @@ protocol EventOutput: AnyObject {
     var isAuthorized: Bool { get }
     func requestAccess()
     func send(_ command: Command) -> Bool
-    func releaseDrag()
+    func resetInput()
 }
 
 @MainActor
@@ -369,7 +369,7 @@ final class SessionController: ObservableObject {
     }
 
     private func resetGesture() {
-        driver.releaseDrag()
+        driver.resetInput()
         engine = GestureEngine(options: controls.motion)
         pairEngine = PairZoom()
         paired = false
@@ -483,7 +483,13 @@ final class SessionController: ObservableObject {
         } else {
             next = .empty
         }
-        if tracking != next { tracking = next }
+        if tracking != next {
+            // An active drag already emits its own release when tracking is lost.
+            if controlling && engine.gesture != .dragging && (next == .empty || next == .incomplete) {
+                driver.resetInput()
+            }
+            tracking = next
+        }
         if next == .multiple, controlling {
             pause("Detecté dos manos. Deja solo una a la vista y reactiva el control.")
         } else if paired && next != .pair && controlling {
@@ -581,6 +587,8 @@ private extension Command {
         switch self {
         case .system(let action): return action.title
         case .click: return "Clic"
+        case .doubleClick: return "Doble clic"
+        case .rightClick: return "Clic secundario"
         case .back: return "Atrás"
         case .forward: return "Adelante"
         case .zoomIn: return "Ampliar +"

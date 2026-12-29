@@ -7,22 +7,34 @@ import StarkCore
 /// The only boundary that posts input. Tests replace the sink and system queries.
 @MainActor
 final class MacEventDriver {
+    typealias Shortcut = (key: Int, flags: CGEventFlags)
     private let authorized: () -> Bool
     private let display: () -> CGRect
     private let pointer: () -> CGPoint?
+    private let now: () -> TimeInterval
+    private let frontmost: () -> String?
+    private let lookup: (String) -> Shortcut?
     private let post: (CGEvent) -> Void
     private var pendingRelease: CGEvent?
+    private var lastClick: (time: TimeInterval, point: CGPoint, count: Int64)?
+    private static let clickRadius: CGFloat = 14
     var selectedDisplay: CGDirectDisplayID?
 
     init(
         authorized: @escaping () -> Bool = { AXIsProcessTrusted() && CGPreflightPostEventAccess() },
         display: @escaping () -> CGRect = { CGDisplayBounds(CGMainDisplayID()) },
         pointer: @escaping () -> CGPoint? = { CGEvent(source: nil)?.location },
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        frontmost: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
+        lookup: ((String) -> Shortcut?)? = nil,
         post: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
     ) {
         self.authorized = authorized
         self.display = display
         self.pointer = pointer
+        self.now = now
+        self.frontmost = frontmost
+        self.lookup = lookup ?? Self.shortcut
         self.post = post
     }
 
@@ -41,8 +53,12 @@ final class MacEventDriver {
     @discardableResult
     func send(_ command: Command) -> Bool {
         guard isAuthorized else {
-            releaseDrag()
+            resetInput()
             return false
+        }
+        switch command {
+        case .move, .click: break
+        default: lastClick = nil
         }
         if command == .dragStart, pendingRelease != nil { return true }
         if case .drag(let point) = command {
@@ -62,16 +78,13 @@ final class MacEventDriver {
             return true
         case .move(let point):
             guard let position = screenPosition(point), let event = mouse(.mouseMoved, at: position) else {
+                lastClick = nil
                 return false
             }
+            if let last = lastClick, !near(last.point, position) { lastClick = nil }
             post(event)
-        case .click, .dragStart:
-            // Never press unless we can also release, even if tracking is lost.
-            guard let position = pointer(), let down = mouse(.leftMouseDown, at: position),
-                  let up = mouse(.leftMouseUp, at: position) else { return false }
-            pendingRelease = up
-            post(down)
-            if command == .click { releaseDrag() }
+        case .click, .doubleClick, .rightClick, .dragStart:
+            return press(command)
         case .scroll(let dx, let dy):
             guard let event = CGEvent(
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
@@ -79,17 +92,64 @@ final class MacEventDriver {
             ) else { return false }
             event.flags = []
             post(event)
-        case .zoomIn: return shortcut("=+")
-        case .zoomOut: return shortcut("-")
-        case .back: return shortcut("[")
-        case .forward: return shortcut("]")
+        case .zoomIn: return sendShortcut("=+")
+        case .zoomOut: return sendShortcut("-")
+        case .back: return sendShortcut("[", historyArrow: kVK_LeftArrow)
+        case .forward: return sendShortcut("]", historyArrow: kVK_RightArrow)
         case .system(let action): return sendSystem(action)
         }
         return true
     }
 
+    func resetInput() {
+        lastClick = nil
+        releaseDrag()
+    }
+
+    private func near(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        hypot(a.x - b.x, a.y - b.y) <= Self.clickRadius
+    }
+
+    private func press(_ command: Command) -> Bool {
+        let previous = lastClick
+        lastClick = nil
+        guard let position = pointer(), position.x.isFinite, position.y.isFinite else { return false }
+        let time = now()
+        var count: Int64 = 1
+        if command == .click, let previous, previous.count < 3,
+           (0...NSEvent.doubleClickInterval).contains(time - previous.time), near(previous.point, position) {
+            count = previous.count + 1
+        }
+        let secondary = command == .rightClick
+        func pair(_ state: Int64) -> (down: CGEvent, up: CGEvent)? {
+            guard let down = mouse(secondary ? .rightMouseDown : .leftMouseDown, at: position),
+                  let up = mouse(secondary ? .rightMouseUp : .leftMouseUp, at: position) else { return nil }
+            down.setIntegerValueField(.mouseEventClickState, value: state)
+            up.setIntegerValueField(.mouseEventClickState, value: state)
+            return (down, up)
+        }
+        // Construct every release before posting a press, including the second click.
+        guard let first = pair(count) else { return false }
+        let second = command == .doubleClick ? pair(2) : nil
+        guard command != .doubleClick || second != nil else { return false }
+        pendingRelease = first.up
+        post(first.down)
+        if command == .dragStart { return true }
+        releaseDrag()
+        if let second {
+            guard isAuthorized else { return false }
+            second.down.timestamp = DispatchTime.now().uptimeNanoseconds
+            pendingRelease = second.up
+            post(second.down)
+            releaseDrag()
+        } else if command == .click {
+            lastClick = (time, position, count)
+        }
+        return true
+    }
+
     /// Best effort on permission loss. macOS may block a final mouse-up.
-    func releaseDrag() {
+    private func releaseDrag() {
         guard let release = pendingRelease else { return }
         pendingRelease = nil
         release.timestamp = DispatchTime.now().uptimeNanoseconds
@@ -110,11 +170,10 @@ final class MacEventDriver {
     }
 
     private func mouse(_ type: CGEventType, at point: CGPoint) -> CGEvent? {
-        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        let right = type == .rightMouseDown || type == .rightMouseUp
+        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                            mouseButton: right ? .right : .left)
         event?.flags = []
-        if type == .leftMouseDown || type == .leftMouseUp {
-            event?.setIntegerValueField(.mouseEventClickState, value: 1)
-        }
         return event
     }
 
@@ -165,9 +224,24 @@ final class MacEventDriver {
         return true
     }
 
+    private func sendShortcut(_ symbols: String, historyArrow: Int? = nil) -> Bool {
+        guard let shortcut = lookup(symbols) else { return false }
+        // Modified brackets may select tabs. Command-arrows are a browser
+        // fallback only, since they also move the insertion point in editors.
+        if let historyArrow, shortcut.flags != .maskCommand {
+            switch frontmost() {
+            case "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome",
+                 "com.microsoft.edgemac", "com.brave.Browser", "org.mozilla.firefox", "company.thebrowser.Browser":
+                return chord(historyArrow, .maskCommand)
+            default: break
+            }
+        }
+        return chord(shortcut.key, shortcut.flags)
+    }
+
     // Resolve the current layout each time. For example, "+" can be unshifted
     // on Spanish keyboards. Never guess US key codes for an unknown layout.
-    private func shortcut(_ symbols: String) -> Bool {
+    private static func shortcut(_ symbols: String) -> Shortcut? {
         let combinations: [NSEvent.ModifierFlags] = [.command, [.command, .shift], [.command, .option]]
         for modifiers in combinations {
             for code in CGKeyCode(0)...50 {
@@ -178,18 +252,9 @@ final class MacEventDriver {
                 )
                 guard let value = key?.characters(byApplyingModifiers: modifiers),
                       value.count == 1, symbols.contains(value) else { continue }
-                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
-                      let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
-                    return false
-                }
-                let flags = CGEventFlags(rawValue: UInt64(modifiers.rawValue))
-                down.flags = flags
-                up.flags = flags
-                post(down)
-                post(up)
-                return true
+                return (Int(code), CGEventFlags(rawValue: UInt64(modifiers.rawValue)))
             }
         }
-        return false
+        return nil
     }
 }

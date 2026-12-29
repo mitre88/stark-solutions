@@ -32,12 +32,14 @@ If you keep the project in iCloud, choose a local destination for the app. Run `
 | --- | --- |
 | Point | Extend just the index finger and keep the thumb away. The central camera area maps to the selected display. |
 | Click | Point first, touch index and thumb briefly, then separate within 0.36 seconds. Hold the palm still. |
+| Double-click | Repeat two short pinches at the same spot within the Mac's double-click interval, or assign **Doble clic** to a single gesture. |
+| Secondary click | Assign **Clic secundario** under **Ajustes → Acciones** or **Mis señales**. |
 | Drag | Point and hold the same pinch for half a second. Move the palm and open the pinch to release. |
 | Scroll | Extend index and middle fingers in a V and move the hand horizontally or vertically. |
 | Zoom | Touch index and thumb in an OK sign with the other three fingers extended. Pause briefly, spread to zoom in, pinch to zoom out. |
 | Back / forward | Hold up index, middle and ring fingers, pause briefly, then swipe right for back or left for forward. Change pose before repeating. |
 
-Zoom and navigation use application shortcuts (⌘+ or ⌘=, ⌘−, ⌘[ and ⌘]). Support depends on the active app and keyboard layout. Zoom is stepped. The pointer targets one display at a time. Select it in **Ajustes → General**.
+Zoom and navigation use application shortcuts (⌘+ or ⌘=, ⌘−, ⌘[ and ⌘]). Browsers including Safari and Chrome use ⌘← and ⌘→ when brackets need Shift or Option. Behavior depends on the active app, focus and keyboard layout. Try navigation outside a text field. Zoom is stepped. The pointer targets one display at a time. Select it in **Ajustes → General**.
 
 When detection drops, the app cancels the gesture and attempts to release any drag. Unexpected second hands, delayed video, revoked permissions, five seconds without a hand or a minute without commands pause control. Activation requires an explicit click.
 

@@ -33,7 +33,7 @@ enum Guide: String, CaseIterable {
     var shortcuts: [String] {
         switch self {
         case .zoom: return ["⌘ +", "⌘ −"]
-        case .swipe: return ["⌘ [", "⌘ ]"]
+        case .swipe: return ["Atrás", "Adelante"]
         default: return []
         }
     }
@@ -100,7 +100,7 @@ enum Guide: String, CaseIterable {
             return [
                 Step("Apunta", "Extiende solo el índice y apunta al objeto que quieres seleccionar. Mantén la palma quieta."),
                 Step("Junta", "Toca la punta del índice con el pulgar sin extender los otros tres dedos."),
-                Step("Suelta", "Separa los dedos antes de 0,36 segundos para hacer clic. Si mantienes la pinza, empezarás a arrastrar.")
+                Step("Suelta", "Separa los dedos antes de 0,36 s. Para el doble clic, repite rápido en el mismo punto. Mantén la pinza para arrastrar.")
             ]
         case .drag:
             return [
